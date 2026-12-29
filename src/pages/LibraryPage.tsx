@@ -1,5 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
-import { FileUp, History, Music, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { FileUp, HelpCircle, History, Music, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { buildStarterEtudeScore } from '../data/starterScores';
 import type { InstrumentType, StoredPracticeSession, StoredScore } from '../storage/db';
@@ -14,6 +14,7 @@ interface LibraryPageProps {
   onDeleteScore: (id: string) => Promise<void>;
   onClearSessions: () => Promise<void>;
   onOpenInPractice: (score: StoredScore) => void;
+  onOpenHelp: () => void;
 }
 
 type LibraryFilter = 'ALL' | 'FAVORITES' | InstrumentType;
@@ -35,6 +36,7 @@ export function LibraryPage({
   onDeleteScore,
   onClearSessions,
   onOpenInPractice,
+  onOpenHelp,
 }: LibraryPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
@@ -115,6 +117,13 @@ export function LibraryPage({
       <div className="page-header">
         <h1 className="page-title">Library</h1>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            className="icon-btn"
+            aria-label="Library help"
+            onClick={onOpenHelp}
+          >
+            <HelpCircle size={20} />
+          </button>
           <button
             className="icon-btn"
             aria-label="Practice history"

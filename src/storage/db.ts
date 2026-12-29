@@ -126,6 +126,9 @@ export interface AppSettings {
   lastFreezeAwardMilestone: number;
   totalXp: number;
   totalCompletedDrills: number;
+
+  // Onboarding & Help
+  hasCompletedOnboarding: boolean;
 }
 
 export const SETTINGS_STORAGE_KEY = 'music_practice_settings_v1';
@@ -175,6 +178,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastFreezeAwardMilestone: 0,
   totalXp: 0,
   totalCompletedDrills: 0,
+
+  hasCompletedOnboarding: false,
 };
 
 interface MusicPracticeDB extends DBSchema {

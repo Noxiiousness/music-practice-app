@@ -1,5 +1,9 @@
 import { BookOpen, Library, Music2, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { OnboardingModal } from './components/OnboardingModal';
+import { ScreenGuideModal } from './components/ScreenGuideModal';
+import { buildStarterEtudeScore } from './data/starterScores';
+import type { TutorialScreenId } from './data/tutorials';
 import type { CheckpointModuleDef } from './learn/learnCurriculum';
 import {
   ACHIEVEMENT_IDS,
@@ -55,6 +59,9 @@ export function App() {
   const [activeScore, setActiveScore] = useState<StoredScore | null>(null);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [bossBarLaunch, setBossBarLaunch] = useState<BossBarLaunchRequest | null>(null);
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [guideScreen, setGuideScreen] = useState<TutorialScreenId | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -89,6 +96,10 @@ export function App() {
         setAchievements(loadedAchievements);
       }
       if (loadedScores.length > 0) setActiveScore(loadedScores[0]);
+      setSettingsReady(true);
+      if (!loadedSettings.hasCompletedOnboarding) {
+        setShowOnboarding(true);
+      }
     })();
   }, []);
 
@@ -324,6 +335,7 @@ export function App() {
               setActiveScore(score);
               setTab('practice');
             }}
+            onOpenHelp={() => setGuideScreen('library')}
           />
         )}
         {tab === 'practice' && (
@@ -336,6 +348,7 @@ export function App() {
             onUpdateSettings={updateSettings}
             onUnlockSkillAchievement={handleUnlockSkillAchievement}
             onOpenLibrary={() => setTab('library')}
+            onOpenHelp={() => setGuideScreen('practice')}
             onLogSession={handleLogSession}
           />
         )}
@@ -359,6 +372,7 @@ export function App() {
               setBossBarLaunch({ barNumber, startSpeed, token: Date.now() });
               setTab('practice');
             }}
+            onOpenHelp={() => setGuideScreen('learn')}
           />
         )}
         {tab === 'settings' && (
@@ -371,9 +385,15 @@ export function App() {
               setSessions([]);
             }}
             onResetDefaults={async () => {
-              setSettings(DEFAULT_SETTINGS);
-              await saveSettings(DEFAULT_SETTINGS);
+              const resetSettings: AppSettings = {
+                ...DEFAULT_SETTINGS,
+                hasCompletedOnboarding: true,
+              };
+              setSettings(resetSettings);
+              await saveSettings(resetSettings);
             }}
+            onOpenHelp={() => setGuideScreen('settings')}
+            onReplayWelcome={() => setShowOnboarding(true)}
           />
         )}
       </main>
@@ -387,6 +407,40 @@ export function App() {
             </button>
           ))}
         </nav>
+      )}
+
+      {settingsReady && showOnboarding && (
+        <OnboardingModal
+          defaultInstrument={settings.defaultInstrument}
+          hasExistingScores={scores.length > 0}
+          onSelectInstrument={(inst) => updateSettings({ defaultInstrument: inst })}
+          onComplete={({ loadStarterScore }) => {
+            updateSettings({ hasCompletedOnboarding: true });
+            setShowOnboarding(false);
+            if (loadStarterScore && scores.length === 0) {
+              void (async () => {
+                const starter = buildStarterEtudeScore();
+                await putScore(starter);
+                const updated = await getAllScores();
+                setScores(updated);
+                setActiveScore(starter);
+                setTab('practice');
+              })();
+            }
+          }}
+        />
+      )}
+
+      {guideScreen && (
+        <ScreenGuideModal
+          screenId={guideScreen}
+          onSelectScreen={setGuideScreen}
+          onReplayWelcome={() => {
+            setGuideScreen(null);
+            setShowOnboarding(true);
+          }}
+          onClose={() => setGuideScreen(null)}
+        />
       )}
     </div>
   );

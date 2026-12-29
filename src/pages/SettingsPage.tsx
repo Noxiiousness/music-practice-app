@@ -1,4 +1,4 @@
-import { RotateCcw, Trash2, WifiOff } from 'lucide-react';
+import { HelpCircle, RotateCcw, Trash2, WifiOff } from 'lucide-react';
 import { isWebMidiSupported } from '../engine/WebMidiManager';
 import type {
   AccentPreset,
@@ -19,6 +19,8 @@ interface SettingsPageProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearSessions: () => Promise<void>;
   onResetDefaults: () => Promise<void>;
+  onOpenHelp: () => void;
+  onReplayWelcome: () => void;
 }
 
 const ACCENTS: AccentPreset[] = ['cobalt', 'emerald', 'amber', 'crimson', 'violet'];
@@ -46,6 +48,8 @@ export function SettingsPage({
   onUpdateSettings,
   onClearSessions,
   onResetDefaults,
+  onOpenHelp,
+  onReplayWelcome,
 }: SettingsPageProps) {
   const midiSupported = isWebMidiSupported();
 
@@ -53,9 +57,14 @@ export function SettingsPage({
     <div className="page-scroll">
       <div className="page-header">
         <h1 className="page-title">Settings</h1>
-        <span className="badge">
-          <WifiOff size={13} /> Offline PWA
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="badge">
+            <WifiOff size={13} /> Offline PWA
+          </span>
+          <button className="icon-btn" aria-label="Settings help" onClick={onOpenHelp}>
+            <HelpCircle size={20} />
+          </button>
+        </div>
       </div>
 
       {/* 1. Appearance */}
@@ -224,6 +233,22 @@ export function SettingsPage({
               </button>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Help & Tutorials */}
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <h3 style={{ color: 'var(--primary)' }}>Help & Tutorials</h3>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          Revisit the quick welcome tour or browse step-by-step guides for any screen.
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-tonal" onClick={onReplayWelcome}>
+            <RotateCcw size={15} /> Replay Welcome Tour
+          </button>
+          <button className="btn btn-outline" onClick={onOpenHelp}>
+            <HelpCircle size={15} /> Browse Screen Guides
+          </button>
         </div>
       </section>
 

@@ -2,6 +2,7 @@ import {
   AudioWaveform,
   ChevronDown,
   ChevronUp,
+  HelpCircle,
   Layers,
   Maximize2,
   Mic,
@@ -79,6 +80,7 @@ interface PracticePageProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onUnlockSkillAchievement: (id: string, value?: number) => Promise<void>;
   onOpenLibrary: () => void;
+  onOpenHelp: () => void;
   onLogSession: (durationSeconds: number, bpm: number, extras?: SessionLogExtras) => Promise<void>;
 }
 
@@ -97,6 +99,7 @@ export function PracticePage({
   onUpdateSettings,
   onUnlockSkillAchievement,
   onOpenLibrary,
+  onOpenHelp,
   onLogSession,
 }: PracticePageProps) {
   const stageRef = useRef<AlphaTabStageHandle | null>(null);
@@ -596,6 +599,9 @@ export function PracticePage({
           </button>
           <button className="icon-btn" aria-label="Focus mode" onClick={() => onFocusModeChange(true)}>
             <Maximize2 size={18} />
+          </button>
+          <button className="icon-btn" aria-label="Practice help" onClick={onOpenHelp}>
+            <HelpCircle size={18} />
           </button>
         </header>
       )}

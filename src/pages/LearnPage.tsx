@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Flame,
   Heart,
+  HelpCircle,
   Mic,
   MicOff,
   Play,
@@ -102,6 +103,7 @@ interface LearnPageProps {
   onRecordChallenge: (type: 'BLITZ_60S' | 'SURVIVAL', score: number, bonusXp: number) => Promise<boolean>;
   onUnlockSkill: (id: string, value?: number) => Promise<void>;
   onLaunchBossBar: (score: StoredScore | null, barNumber: number, startSpeed: number) => void;
+  onOpenHelp: () => void;
 }
 
 export function LearnPage({
@@ -119,6 +121,7 @@ export function LearnPage({
   onRecordChallenge,
   onUnlockSkill,
   onLaunchBossBar,
+  onOpenHelp,
 }: LearnPageProps) {
   const [view, setView] = useState<PillarView>('HUB');
   const [trebleLevel, setTrebleLevel] = useState<TrebleLevel>('MIDDLE_C_TO_G');
@@ -381,9 +384,14 @@ export function LearnPage({
             <h1 className="page-title">Learn</h1>
             <span className="badge" style={{ background: 'var(--secondary-container)', color: 'var(--text)' }}>{tier.label}</span>
           </div>
-          <button className="icon-btn" aria-label="Quick Metronome & Root Drone" onClick={() => setShowDroneModal(true)}>
-            <Timer size={20} color="var(--primary)" />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button className="icon-btn" aria-label="Quick Metronome & Root Drone" onClick={() => setShowDroneModal(true)}>
+              <Timer size={20} color="var(--primary)" />
+            </button>
+            <button className="icon-btn" aria-label="Learn help" onClick={onOpenHelp}>
+              <HelpCircle size={20} />
+            </button>
+          </div>
         </div>
 
         {/* Daily Goal & Streak Strip */}
