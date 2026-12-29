@@ -2,6 +2,9 @@
 
 An offline-first multi-instrument music practice Progressive Web App (PWA) for **Guitar**, **Piano**, and **Drums**, built with React, TypeScript, Vite, and [alphaTab](https://alphatab.net/).
 
+> **Live App:** [https://noxiiousness.github.io/music-practice-app/](https://noxiiousness.github.io/music-practice-app/)  
+> Open this link on your phone or tablet once, add it to your Home Screen, and use it 100% offline. No computer, Git, or app store needed.
+
 ## Features
 
 ### Library
@@ -36,6 +39,7 @@ An offline-first multi-instrument music practice Progressive Web App (PWA) for *
 ### Settings & Offline PWA
 - **Appearance**: Light / Dark / System theme, accent color presets, High-Contrast Staff mode, and tabular numeric typography (`Saira` / `Inter`).
 - **Configurable Controls**: Notation/visualizer toggles, input source, mic sensitivity, pick-attack delay, count-in, metronome/backing volumes, hit window, wait sustain duration, default speed, and auto speed-up step.
+- **In-App Tutorials**: Includes a skippable 4-slide first-run Welcome Tour (pick your starting instrument and optionally load the 3-track starter etude) plus a **`?`** Help guide button on every screen (replayable anytime from Settings).
 - **Offline-First Caching**: `vite-plugin-pwa` (Workbox `autoUpdate`) precaches app bundles, Bravura music fonts, SoundFonts, and alphaTab workers. Built with `base: './'` for root or subpath hosting (e.g., GitHub Pages).
 
 ## Tech Stack
@@ -48,31 +52,31 @@ An offline-first multi-instrument music practice Progressive Web App (PWA) for *
 
 ## Install on Mobile & Run Offline
 
-> **Prerequisite (HTTPS):** iOS and Android require the app to be served over **HTTPS** (for example, via GitHub Pages—supported out of the box with `base: './'`) for Home Screen installation, offline Service Worker caching, and microphone access.
+If you just want to use the app on your phone or tablet, you do **not** need Git, Node.js, or a computer. Just visit the live web link once and save it to your Home Screen.
 
-### iOS / iPadOS (Safari — Add to Home Screen)
+### iPhone / iPad (Safari — Add to Home Screen)
 
-1. Open the app's **HTTPS** URL in **Safari** (Home Screen PWA installation on iOS/iPadOS works best from Safari).
-2. Wait a few seconds for the page to finish loading so the Service Worker can cache the app, fonts, and SoundFont for offline use.
-3. Tap the **Share** button (square with an arrow pointing up).
+1. Open [https://noxiiousness.github.io/music-practice-app/](https://noxiiousness.github.io/music-practice-app/) in **Safari**.
+2. Wait about **5 seconds** on the page while connected to Wi-Fi or mobile data so your phone quietly downloads the app, sheet-music fonts, and SoundFont audio for offline use.
+3. Tap the **Share** button (the square with an upward arrow).
 4. Scroll down and tap **Add to Home Screen**.
-5. (Optional) Edit the shortcut name, then tap **Add** in the top-right corner.
-6. Launch **Music Practice** from the new Home Screen icon—it opens full-screen like a native app.
+5. Tap **Add** in the top-right corner.
+6. Open **Music Practice** from the new icon on your Home Screen—it launches full-screen like a normal app.
 
 ### Android (Chrome — Install App / Home Screen Shortcut)
 
-1. Open the app's **HTTPS** URL in **Chrome** (Edge and Brave also support installation).
-2. Wait a few seconds for the page to finish loading so offline assets are cached.
-3. If an **Install app** prompt or banner appears, tap **Install**. Otherwise, tap the **⋮** menu (top-right) and choose **Install app** or **Add to Home screen**, then confirm **Install**.
-4. Launch **Music Practice** from your Home Screen shortcut or app drawer—it opens full-screen without browser bars.
+1. Open [https://noxiiousness.github.io/music-practice-app/](https://noxiiousness.github.io/music-practice-app/) in **Chrome** (Edge and Brave also work).
+2. Wait about **5 seconds** on the page while online so offline assets finish downloading.
+3. If an **Install app** banner pops up, tap **Install**. Otherwise, tap the **⋮** menu (top-right) → **Install app** (or **Add to Home screen**) → **Install**.
+4. Open **Music Practice** from your Home Screen shortcut or app drawer—it launches full-screen with no browser bars.
 
 ### Running Offline
 
-1. **One-time online setup**: Open the app once while connected to Wi-Fi or mobile data and wait a few seconds for the initial load to complete. The Workbox Service Worker automatically precaches the app bundle, **Bravura** notation fonts, **SoundFonts**, and **alphaTab** workers.
-2. **Import your scores while handy**: Any `.gp`, `.gp3`–`.gp5`, `.gpx`, `.musicxml`, `.mxl`, or `.mid` files you import—along with your practice history, weak-spot stats, achievements, and settings—are stored locally on your device in **IndexedDB** / `localStorage`.
-3. **Go offline**: Turn on Airplane Mode or disconnect Wi-Fi/cellular and open **Music Practice** from your Home Screen shortcut. Library browsing, sheet music/tab rendering, offline SoundFont playback, visualizers, mic/MIDI practice modes, and Learn drills all work without an internet connection.
-   - *Tip:* On iOS/iPadOS, keep your browser data for the site intact so cached assets and IndexedDB scores aren't cleared.
-4. **Automatic updates**: When you open the app again with an internet connection, the Service Worker checks for updates in the background (`autoUpdate`) and caches the latest version automatically.
+1. **One-time online load**: Opening the link once for ~5 seconds lets the app save its code, **Bravura** notation fonts, **SoundFonts**, and **alphaTab** workers directly on your device.
+2. **Add your own songs**: Any `.gp`, `.gp3`–`.gp5`, `.gpx`, `.musicxml`, `.mxl`, or `.mid` files you import—along with your practice history, weak-spot stats, achievements, and settings—stay saved locally on your phone (or load the built-in 3-track starter etude).
+3. **Use it anywhere**: Turn on **Airplane Mode** or disconnect Wi-Fi/cellular and tap your Home Screen icon. Your Library, sheet music/tabs, offline playback, visualizers, mic/MIDI modes, and Learn drills all work with zero internet.
+   - *Tip:* On iPhone/iPad, don't clear Safari website data for this site or it will remove your cached offline copy and saved scores.
+4. **Automatic updates**: Whenever you open the app with an internet connection later, it quietly downloads updates in the background.
 
 ## Getting Started
 
@@ -91,6 +95,14 @@ npm run dev
 | `npm run test` | Run Vitest unit tests |
 | `npm run build` | Type-check (`tsc -b`) and build production bundle to `dist/` |
 | `npm run preview` | Preview the production build locally |
+
+### Deploying to GitHub Pages
+
+This repo includes [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) to automatically test, build, and publish the PWA to GitHub Pages on every push to `main`:
+
+1. On GitHub, open your repository's **Settings → Pages**.
+2. Under **Build and deployment → Source**, choose **GitHub Actions**.
+3. Push to `main` (or trigger **Deploy to GitHub Pages** manually from the **Actions** tab). Your live HTTPS app will publish to `https://noxiiousness.github.io/music-practice-app/`.
 
 ## Project Structure
 
