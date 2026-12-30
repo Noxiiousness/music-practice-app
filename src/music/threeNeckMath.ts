@@ -501,3 +501,128 @@ export function computeNextNoteGuideArc(
     endFinger,
   };
 }
+
+export interface ScreenPoint2D {
+  x: number;
+  y: number;
+}
+
+export type GhostHandHandedness = 'RIGHT' | 'LEFT';
+
+export interface GhostHandPalmGeometry {
+  tangent: ScreenPoint2D;
+  normal: ScreenPoint2D;
+  halfNeckPx: number;
+  palmInnerOffsetPx: number;
+  palmOuterOffsetPx: number;
+  outerStart: ScreenPoint2D;
+  outerEnd: ScreenPoint2D;
+  outerControl: ScreenPoint2D;
+  innerEnd: ScreenPoint2D;
+  innerStart: ScreenPoint2D;
+  palmCenter: ScreenPoint2D;
+}
+
+/**
+ * Computes screen-space Ghost Hand palm hull directly from 3D-projected neck coordinates.
+ * The perpendicular normal sign is derived from the projected neck direction vector and
+ * verified against `trebleEdgeMid` so the palm always anchors along the correct side
+ * of the neck across every zoom level, pan position, and portrait/landscape orientation.
+ */
+export function computeGhostHandPalmGeometry(
+  centerStart: ScreenPoint2D,
+  centerEnd: ScreenPoint2D,
+  trebleEdgeMid: ScreenPoint2D,
+  handedness: GhostHandHandedness = 'RIGHT'
+): GhostHandPalmGeometry {
+  const dx = centerEnd.x - centerStart.x;
+  const dy = centerEnd.y - centerStart.y;
+  const len = Math.hypot(dx, dy);
+  const tangent: ScreenPoint2D = len > 1e-4 ? { x: dx / len, y: dy / len } : { x: Math.SQRT1_2, y: Math.SQRT1_2 };
+
+  // Perpendicular normal derived directly from the screen-space neck centerline vector
+  let normal: ScreenPoint2D = { x: tangent.y, y: -tangent.x };
+
+  const midX = (centerStart.x + centerEnd.x) * 0.5;
+  const midY = (centerStart.y + centerEnd.y) * 0.5;
+  const toTrebleX = trebleEdgeMid.x - midX;
+  const toTrebleY = trebleEdgeMid.y - midY;
+  const sideDot = normal.x * toTrebleX + normal.y * toTrebleY;
+
+  if (handedness === 'RIGHT') {
+    // Standard right-handed fretting hand anchors along the +X (treble / upper-right) side
+    if (sideDot < 0) normal = { x: -normal.x, y: -normal.y };
+  } else {
+    // Left-handed safeguard mirrors cleanly to the opposite side
+    if (sideDot > 0) normal = { x: -normal.x, y: -normal.y };
+  }
+
+  const halfNeckPx = Math.max(8, Math.hypot(toTrebleX, toTrebleY));
+  const palmInnerOffsetPx = halfNeckPx * 1.02;
+  const palmOuterOffsetPx = palmInnerOffsetPx + Math.max(20, halfNeckPx * 0.88);
+  const padPx = Math.max(6, halfNeckPx * 0.28);
+
+  const sX = centerStart.x - tangent.x * padPx;
+  const sY = centerStart.y - tangent.y * padPx;
+  const eX = centerEnd.x + tangent.x * padPx;
+  const eY = centerEnd.y + tangent.y * padPx;
+
+  const innerStart: ScreenPoint2D = {
+    x: sX + normal.x * palmInnerOffsetPx,
+    y: sY + normal.y * palmInnerOffsetPx,
+  };
+  const innerEnd: ScreenPoint2D = {
+    x: eX + normal.x * palmInnerOffsetPx,
+    y: eY + normal.y * palmInnerOffsetPx,
+  };
+  const outerStart: ScreenPoint2D = {
+    x: sX + normal.x * palmOuterOffsetPx,
+    y: sY + normal.y * palmOuterOffsetPx,
+  };
+  const outerEnd: ScreenPoint2D = {
+    x: eX + normal.x * palmOuterOffsetPx,
+    y: eY + normal.y * palmOuterOffsetPx,
+  };
+
+  const bulgePx = Math.max(6, halfNeckPx * 0.24);
+  const outerControl: ScreenPoint2D = {
+    x: (outerStart.x + outerEnd.x) * 0.5 + normal.x * bulgePx,
+    y: (outerStart.y + outerEnd.y) * 0.5 + normal.y * bulgePx,
+  };
+
+  const midOffset = (palmInnerOffsetPx + palmOuterOffsetPx) * 0.5;
+  const palmCenter: ScreenPoint2D = {
+    x: midX + normal.x * midOffset,
+    y: midY + normal.y * midOffset,
+  };
+
+  return {
+    tangent,
+    normal,
+    halfNeckPx,
+    palmInnerOffsetPx,
+    palmOuterOffsetPx,
+    outerStart,
+    outerEnd,
+    outerControl,
+    innerEnd,
+    innerStart,
+    palmCenter,
+  };
+}
+
+/**
+ * Anchors a finger knuckle directly onto the inner edge of the palm hull so
+ * fingers and palm move as one cohesive silhouette without separating.
+ */
+export function computeGhostKnucklePoint(
+  fretCenterScreen: ScreenPoint2D,
+  palmGeom: GhostHandPalmGeometry,
+  isThumb: boolean = false
+): ScreenPoint2D {
+  const sign = isThumb ? -1 : 1;
+  return {
+    x: fretCenterScreen.x + palmGeom.normal.x * palmGeom.palmInnerOffsetPx * sign,
+    y: fretCenterScreen.y + palmGeom.normal.y * palmGeom.palmInnerOffsetPx * sign,
+  };
+}

@@ -18,6 +18,8 @@ import {
 import { buildGuitarHardware, type BuiltGuitarHardware } from '../../music/threeGuitarBuilder';
 import {
   computeGhostFingerTargets,
+  computeGhostHandPalmGeometry,
+  computeGhostKnucklePoint,
   computeNeckFadeOutTicks,
   computeNeckLookaheadTicks,
   computeNeckNoteVisualState,
@@ -1084,8 +1086,6 @@ export function HybridNotedropStage({
     };
 
     // Spring-damped Ghost Hand state (persists smoothly across frames & setting toggles)
-    let ghAnchor = 1;
-    let ghAnchorVel = 0;
     const ghFingers = [1, 2, 3, 4, 5].map((f, idx) => ({
       finger: f as 1 | 2 | 3 | 4 | 5,
       fret: f <= 4 ? 1 + idx : 1,
@@ -1401,10 +1401,6 @@ export function HybridNotedropStage({
       if (ghostCtx) {
         ghostCtx.clearRect(0, 0, viewW, viewH);
         if (p.showGhostHand && viewW > 0 && viewH > 0) {
-          const anchorStep = stepCriticallyDampedSpring(ghAnchor, ghAnchorVel, targetAnchor, dtSec, 115);
-          ghAnchor = anchorStep.value;
-          ghAnchorVel = anchorStep.velocity;
-
           const fingerTargets = computeGhostFingerTargets(
             targetAnchor,
             activeNotes,
@@ -1413,35 +1409,7 @@ export function HybridNotedropStage({
           );
           const isLight = curTheme === 'light';
 
-          // Project palm hull along the -X (bass/thumb) edge spanning the 4-fret box
-          const zPalmMin = computePitchStopZ(Math.max(1, Math.round(ghAnchor)), activeDims.scaleLength, isFretless);
-          const zPalmMax = computePitchStopZ(
-            Math.min(activeDims.maxFrets, Math.round(ghAnchor + 3)),
-            activeDims.scaleLength,
-            isFretless
-          );
-          const palmOuterOffset = -computeNeckWidthAtZ((zPalmMin + zPalmMax) * 0.5, activeDims.maxFrets, activeDims) * 0.5 - 0.92;
-          const palmInnerOffset = -computeNeckWidthAtZ((zPalmMin + zPalmMax) * 0.5, activeDims.maxFrets, activeDims) * 0.5 - 0.12;
-
-          const pA = projectNeckPointToScreen(palmOuterOffset, 0.22, Math.max(0, zPalmMin - 0.25));
-          const pB = projectNeckPointToScreen(palmOuterOffset, 0.22, Math.min(activeNeckEndZ, zPalmMax + 0.25));
-          const pC = projectNeckPointToScreen(palmInnerOffset, 0.22, Math.min(activeNeckEndZ, zPalmMax + 0.1));
-          const pD = projectNeckPointToScreen(palmInnerOffset, 0.22, Math.max(0, zPalmMin - 0.1));
-
-          ghostCtx.save();
-          ghostCtx.beginPath();
-          ghostCtx.moveTo(pA.x, pA.y);
-          ghostCtx.quadraticCurveTo((pA.x + pB.x) * 0.5 - 10, (pA.y + pB.y) * 0.5 + 8, pB.x, pB.y);
-          ghostCtx.lineTo(pC.x, pC.y);
-          ghostCtx.lineTo(pD.x, pD.y);
-          ghostCtx.closePath();
-          ghostCtx.fillStyle = isLight ? 'rgba(51, 65, 85, 0.14)' : 'rgba(226, 232, 240, 0.09)';
-          ghostCtx.strokeStyle = isLight ? 'rgba(51, 65, 85, 0.22)' : 'rgba(226, 232, 240, 0.18)';
-          ghostCtx.lineWidth = 1.4;
-          ghostCtx.fill();
-          ghostCtx.stroke();
-
-          // Project & draw 4 finger capsules + optional thumb
+          // Step all 5 finger springs first so the palm hull frames the live hand span
           for (let i = 0; i < ghFingers.length; i++) {
             const st = ghFingers[i];
             const tgt = fingerTargets[i];
@@ -1455,7 +1423,58 @@ export function HybridNotedropStage({
             st.strIdx = sS.value; st.strIdxVel = sS.velocity;
             st.press = prS.value; st.pressVel = prS.velocity;
             st.active = acS.value; st.activeVel = acS.velocity;
+          }
 
+          // Compute palm bounding box directly from 3D-projected screen coordinates of fingers 1–4
+          let minFret = activeDims.maxFrets;
+          let maxFret = 1;
+          for (let i = 0; i < 4; i++) {
+            minFret = Math.min(minFret, ghFingers[i].fret);
+            maxFret = Math.max(maxFret, ghFingers[i].fret);
+          }
+          const fretMid = (minFret + maxFret) * 0.5;
+          const halfSpan = Math.max(1.25, (maxFret - minFret) * 0.5);
+          const palmMinFret = Math.max(1, fretMid - halfSpan);
+          const palmMaxFret = Math.min(activeDims.maxFrets, fretMid + halfSpan);
+
+          const zPalmMin = computePitchStopZ(palmMinFret, activeDims.scaleLength, isFretless);
+          const zPalmMax = computePitchStopZ(palmMaxFret, activeDims.scaleLength, isFretless);
+          const zPalmMid = (zPalmMin + zPalmMax) * 0.5;
+          const midHalfW = computeNeckWidthAtZ(zPalmMid, activeDims.maxFrets, activeDims) * 0.5;
+
+          const centerStart = projectNeckPointToScreen(0, 0.2, zPalmMin);
+          const centerEnd = projectNeckPointToScreen(0, 0.2, zPalmMax);
+          const trebleEdgeMid = projectNeckPointToScreen(midHalfW, 0.2, zPalmMid);
+
+          const palmGeom = computeGhostHandPalmGeometry(
+            centerStart,
+            centerEnd,
+            trebleEdgeMid,
+            'RIGHT'
+          );
+
+          ghostCtx.save();
+          ghostCtx.beginPath();
+          ghostCtx.moveTo(palmGeom.outerStart.x, palmGeom.outerStart.y);
+          ghostCtx.quadraticCurveTo(
+            palmGeom.outerControl.x,
+            palmGeom.outerControl.y,
+            palmGeom.outerEnd.x,
+            palmGeom.outerEnd.y
+          );
+          ghostCtx.lineTo(palmGeom.innerEnd.x, palmGeom.innerEnd.y);
+          ghostCtx.lineTo(palmGeom.innerStart.x, palmGeom.innerStart.y);
+          ghostCtx.closePath();
+          ghostCtx.fillStyle = isLight ? 'rgba(51, 65, 85, 0.14)' : 'rgba(226, 232, 240, 0.09)';
+          ghostCtx.strokeStyle = isLight ? 'rgba(51, 65, 85, 0.22)' : 'rgba(226, 232, 240, 0.18)';
+          ghostCtx.lineWidth = 1.4;
+          ghostCtx.lineJoin = 'round';
+          ghostCtx.fill();
+          ghostCtx.stroke();
+
+          // Project & draw 4 finger capsules + optional thumb anchored directly to palm inner edge
+          for (let i = 0; i < ghFingers.length; i++) {
+            const st = ghFingers[i];
             if (st.active < 0.04) continue;
 
             const tipZ = computePitchStopZ(Math.max(1, st.fret), activeDims.scaleLength, isFretless);
@@ -1467,15 +1486,20 @@ export function HybridNotedropStage({
               activeDims
             );
             const tipScreen = projectNeckPointToScreen(tipX, 0.17, tipZ);
-
-            const knuckleX = -computeNeckWidthAtZ(tipZ, activeDims.maxFrets, activeDims) * 0.5 - 0.16;
-            const knuckleScreen = projectNeckPointToScreen(knuckleX, 0.22, tipZ);
+            const fretCenterScreen = projectNeckPointToScreen(0, 0.2, tipZ);
+            const knuckleScreen = computeGhostKnucklePoint(
+              fretCenterScreen,
+              palmGeom,
+              st.finger === 5
+            );
 
             const col = p.colorCodeFingers ? FINGER_COLORS[st.finger] : (isLight ? '#475569' : '#f5a623');
             const alphaScale = st.active * (0.38 + st.press * 0.42);
             const capWidth = 10 + st.press * 4;
+            const archLift = Math.max(4, palmGeom.halfNeckPx * 0.14);
+            const archSign = st.finger === 5 ? -1 : 1;
 
-            // Translucent finger capsule
+            // Translucent finger capsule arching naturally from palm edge to fretted string
             ghostCtx.globalAlpha = alphaScale * 0.52;
             ghostCtx.strokeStyle = col;
             ghostCtx.lineCap = 'round';
@@ -1483,8 +1507,8 @@ export function HybridNotedropStage({
             ghostCtx.beginPath();
             ghostCtx.moveTo(knuckleScreen.x, knuckleScreen.y);
             ghostCtx.quadraticCurveTo(
-              (knuckleScreen.x + tipScreen.x) * 0.5 - 4,
-              (knuckleScreen.y + tipScreen.y) * 0.5 - 8,
+              (knuckleScreen.x + tipScreen.x) * 0.5 + palmGeom.normal.x * archLift * archSign - palmGeom.tangent.x * 2,
+              (knuckleScreen.y + tipScreen.y) * 0.5 + palmGeom.normal.y * archLift * archSign - palmGeom.tangent.y * 2,
               tipScreen.x,
               tipScreen.y
             );

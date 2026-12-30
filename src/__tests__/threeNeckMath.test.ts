@@ -4,6 +4,8 @@ import {
   BASS_5_NECK_DIMENSIONS,
   BRIDGE_Z,
   computeFretSlotCenterZ,
+  computeGhostHandPalmGeometry,
+  computeGhostKnucklePoint,
   computeNeckFadeOutTicks,
   computeNeckLookaheadTicks,
   computeNeckNoteVisualState,
@@ -285,5 +287,53 @@ describe('threeNeckMath', () => {
     expect(computePitchStopZ(5, violinDims.scaleLength, false)).toBeLessThan(
       computePitchStopZ(5, violinDims.scaleLength, true)
     );
+  });
+
+  it('aligns Ghost Hand palm onto the treble side parallel to the diagonal neck centerline', () => {
+    // Diagonal neck running from top-left (100, 100) to bottom-right (260, 260)
+    // Upper-right treble edge sits at mid (180, 180) + (28, -28) = (208, 152)
+    const start = { x: 100, y: 100 };
+    const end = { x: 260, y: 260 };
+    const mid = { x: 180, y: 180 };
+    const trebleMid = { x: 208, y: 152 };
+
+    const rightPalm = computeGhostHandPalmGeometry(start, end, trebleMid, 'RIGHT');
+    const toTreble = { x: trebleMid.x - mid.x, y: trebleMid.y - mid.y };
+    const palmVec = { x: rightPalm.palmCenter.x - mid.x, y: rightPalm.palmCenter.y - mid.y };
+
+    // Right-handed palm sits on the treble side (positive dot product with toTreble)
+    expect(palmVec.x * toTreble.x + palmVec.y * toTreble.y).toBeGreaterThan(0);
+
+    // Palm inner & outer edges are strictly parallel to the neck centerline tangent
+    const innerEdge = {
+      x: rightPalm.innerEnd.x - rightPalm.innerStart.x,
+      y: rightPalm.innerEnd.y - rightPalm.innerStart.y,
+    };
+    const innerLen = Math.hypot(innerEdge.x, innerEdge.y);
+    const dotParallel = (innerEdge.x * rightPalm.tangent.x + innerEdge.y * rightPalm.tangent.y) / innerLen;
+    expect(Math.abs(dotParallel)).toBeCloseTo(1, 5);
+
+    // Finger knuckle anchors flush at palmInnerOffsetPx along +normal; thumb mirrors to -normal
+    const knuckle = computeGhostKnucklePoint(mid, rightPalm, false);
+    const thumbKnuckle = computeGhostKnucklePoint(mid, rightPalm, true);
+    expect(Math.hypot(knuckle.x - mid.x, knuckle.y - mid.y)).toBeCloseTo(rightPalm.palmInnerOffsetPx, 4);
+    expect(Math.hypot(thumbKnuckle.x - mid.x, thumbKnuckle.y - mid.y)).toBeCloseTo(rightPalm.palmInnerOffsetPx, 4);
+    expect((knuckle.x - mid.x) * toTreble.x + (knuckle.y - mid.y) * toTreble.y).toBeGreaterThan(0);
+    expect((thumbKnuckle.x - mid.x) * toTreble.x + (thumbKnuckle.y - mid.y) * toTreble.y).toBeLessThan(0);
+
+    // Left-handed safeguard mirrors palm to the opposite side
+    const leftPalm = computeGhostHandPalmGeometry(start, end, trebleMid, 'LEFT');
+    const leftVec = { x: leftPalm.palmCenter.x - mid.x, y: leftPalm.palmCenter.y - mid.y };
+    expect(leftVec.x * toTreble.x + leftVec.y * toTreble.y).toBeLessThan(0);
+
+    // Works cleanly in landscape / rotated framing too (flipped edge orientation)
+    const landscapeStart = { x: 80, y: 220 };
+    const landscapeEnd = { x: 420, y: 120 };
+    const lMid = { x: 250, y: 170 };
+    const lTreble = { x: 240, y: 132 };
+    const lPalm = computeGhostHandPalmGeometry(landscapeStart, landscapeEnd, lTreble, 'RIGHT');
+    const lToTreble = { x: lTreble.x - lMid.x, y: lTreble.y - lMid.y };
+    const lPalmVec = { x: lPalm.palmCenter.x - lMid.x, y: lPalm.palmCenter.y - lMid.y };
+    expect(lPalmVec.x * lToTreble.x + lPalmVec.y * lToTreble.y).toBeGreaterThan(0);
   });
 });
