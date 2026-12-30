@@ -260,12 +260,92 @@ select {
 
 .practice-topbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--outline-variant);
   background: var(--surface-low);
+}
+
+.practice-topbar-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.practice-topbar-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.practice-topbar-title {
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.practice-topbar-meta {
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.practice-topbar-icons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.practice-topbar-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.practice-track-chip {
+  max-width: 190px;
+}
+
+.practice-track-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 720px) {
+  .practice-topbar {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .practice-topbar-row1 {
+    flex: 1;
+    width: auto;
+  }
+
+  .practice-topbar-icons {
+    order: 2;
+  }
+
+  .practice-topbar-chips {
+    order: 1;
+  }
 }
 
 .practice-stage {
@@ -372,6 +452,44 @@ select {
   border-radius: 12px;
   border: 1px solid var(--outline-variant);
   background: #0A0E17;
+}
+
+.notedrop-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 52% 46%, #0a2a54 0%, #071936 54%, #050d1a 100%);
+}
+
+.notedrop-neck-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.notedrop-tab-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  height: 124px;
+  background: transparent;
+  border: none;
+  pointer-events: none;
+  z-index: 4;
+}
+
+@media (min-width: 680px) {
+  .notedrop-tab-overlay {
+    top: 14px;
+    left: auto;
+    right: 16px;
+    width: min(560px, 64%);
+    height: 136px;
+  }
 }
 
 .fretboard-stage-wrap {

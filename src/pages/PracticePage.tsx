@@ -31,6 +31,7 @@ import { ArcadeSummaryModal } from '../components/ArcadeSummaryModal';
 import { ChromaticTunerModal } from '../components/ChromaticTunerModal';
 import { CountInOverlay } from '../components/CountInOverlay';
 import { PracticeControlsSheet } from '../components/PracticeControlsSheet';
+import { HybridNotedropStage } from '../components/visualizers/HybridNotedropStage';
 import { PlayAlongPanel } from '../components/visualizers/PlayAlongPanel';
 import { AbLoopTrainerController } from '../engine/AbLoopTrainerController';
 import { ArcadeScoringEngine } from '../engine/ArcadeScoringEngine';
@@ -481,6 +482,7 @@ export function PracticePage({
   };
 
   const isHybrid = settings.practiceLayoutMode === 'HYBRID';
+  const isNotedropHybrid = isHybrid && (activeCategory === 'GUITAR' || activeCategory === 'BASS');
   const resolvedNotation = resolvePracticeNotationConfig({
     showSheetMusic: settings.showSheetMusic,
     showTablature: settings.showTablature,
@@ -488,8 +490,10 @@ export function PracticePage({
     scrollingLayout: settings.scrollingLayout,
     activeCategory,
   });
-  const effectiveShowScore = settings.showScorePanel && resolvedNotation.isNotationVisible;
-  const effectiveShowVisualizer = settings.showVisualizerPanel || !effectiveShowScore;
+  const effectiveShowScore = isNotedropHybrid
+    ? (settings.showScorePanel && settings.showSheetMusic && !settings.showTablature)
+    : (settings.showScorePanel && resolvedNotation.isNotationVisible);
+  const effectiveShowVisualizer = isNotedropHybrid || settings.showVisualizerPanel || !effectiveShowScore;
   const useSideBySideDrums = !isHybrid && isLandscapeWide && activeCategory === 'DRUMS' && effectiveShowScore && effectiveShowVisualizer;
   const vizTitle = activeCategory === 'GUITAR' ? 'Fretboard' : activeCategory === 'BASS' ? 'Bass Fretboard' : activeCategory === 'PIANO' ? 'Piano' : activeCategory === 'DRUMS' ? 'Drum Highway' : 'Visualizer';
 
@@ -562,29 +566,44 @@ export function PracticePage({
   );
 
   const visualizerNode = (
-    <div className="practice-visualizer-frame">
-      <PlayAlongPanel
-        category={activeCategory}
-        fallbackInstrument={settings.defaultInstrument}
-        timeline={activeTimeline}
-        currentTick={currentTick}
-        effectiveBpm={effectiveBpm}
-        isPlaying={isPlaying}
-        isLandscape={isLandscapeWide}
-        isFocusMode={isFocusMode}
-        isFretboardPerspective={isHybrid ? true : settings.isFretboardPerspective}
-        fretboardZoom={settings.fretboardZoom}
-        onFretboardZoomChange={(zoom) => onUpdateSettings({ fretboardZoom: zoom })}
-        showGhostHand={settings.showGhostHand}
-        showFingerNumbers={settings.showFingerNumbers}
-        colorCodeFingers={settings.colorCodeFingers}
-        pianoSplitMode={settings.pianoSplitMode}
-        pianoKeyCount={settings.pianoKeyCount}
-        showPianoFallingNotes={settings.showPianoFallingNotes}
-        showPianoKeyLabels={settings.showPianoKeyLabels}
-        drumLookaheadBeats={settings.drumLookaheadBeats}
-        enabledDrumLanes={enabledDrumLanes}
-      />
+    <div
+      className="practice-visualizer-frame"
+      style={isNotedropHybrid ? { border: 'none', background: '#050d1a' } : undefined}
+    >
+      {isNotedropHybrid ? (
+        <HybridNotedropStage
+          timeline={activeTimeline?.fretboard}
+          barRanges={barRanges}
+          currentTick={currentTick}
+          effectiveBpm={effectiveBpm}
+          isPlaying={isPlaying}
+          isBassFallback={activeCategory === 'BASS'}
+          showFloatingTab={settings.showTablature}
+        />
+      ) : (
+        <PlayAlongPanel
+          category={activeCategory}
+          fallbackInstrument={settings.defaultInstrument}
+          timeline={activeTimeline}
+          currentTick={currentTick}
+          effectiveBpm={effectiveBpm}
+          isPlaying={isPlaying}
+          isLandscape={isLandscapeWide}
+          isFocusMode={isFocusMode}
+          isFretboardPerspective={isHybrid ? true : settings.isFretboardPerspective}
+          fretboardZoom={settings.fretboardZoom}
+          onFretboardZoomChange={(zoom) => onUpdateSettings({ fretboardZoom: zoom })}
+          showGhostHand={settings.showGhostHand}
+          showFingerNumbers={settings.showFingerNumbers}
+          colorCodeFingers={settings.colorCodeFingers}
+          pianoSplitMode={settings.pianoSplitMode}
+          pianoKeyCount={settings.pianoKeyCount}
+          showPianoFallingNotes={settings.showPianoFallingNotes}
+          showPianoKeyLabels={settings.showPianoKeyLabels}
+          drumLookaheadBeats={settings.drumLookaheadBeats}
+          enabledDrumLanes={enabledDrumLanes}
+        />
+      )}
     </div>
   );
 
@@ -610,39 +629,49 @@ export function PracticePage({
     <div className="practice-shell">
       {!isFocusMode && (
         <header className="practice-topbar">
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontWeight: 600, fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {score?.title ?? 'Practice Studio'}
+          <div className="practice-topbar-row1">
+            <div className="practice-topbar-info">
+              <div className="practice-topbar-title">
+                {score?.title ?? 'Practice Studio'}
+              </div>
+              <div className="practice-topbar-meta tabular-nums">
+                {effectiveBpm} BPM • {playbackSpeed.toFixed(1)}x • {formatDurationSeconds(currentMs / 1000)}
+              </div>
             </div>
-            <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {effectiveBpm} BPM • {playbackSpeed.toFixed(1)}x • {formatDurationSeconds(currentMs / 1000)}
+
+            <div className="practice-topbar-icons">
+              <button className="icon-btn" aria-label="Chromatic tuner" onClick={() => void openTuner()}>
+                <AudioWaveform size={18} />
+              </button>
+              <button className="icon-btn" aria-label="Controls" onClick={() => setShowControlsModal(true)}>
+                <SlidersHorizontal size={18} />
+              </button>
+              <button className="icon-btn" aria-label="Focus mode" onClick={() => onFocusModeChange(true)}>
+                <Maximize2 size={18} />
+              </button>
+              <button className="icon-btn" aria-label="Practice help" onClick={onOpenHelp}>
+                <HelpCircle size={18} />
+              </button>
             </div>
           </div>
 
-          <button
-            className={`chip ${isHybrid ? 'active' : ''}`}
-            aria-label="Toggle Hybrid practice view"
-            onClick={() => onUpdateSettings({ practiceLayoutMode: isHybrid ? 'STANDARD' : 'HYBRID' })}
-          >
-            <LayoutPanelTop size={14} />
-            Hybrid
-          </button>
-          <button className="chip" onClick={() => setShowTracksModal(true)}>
-            <Layers size={14} />
-            {activeTrack?.name ?? 'Tracks'}
-          </button>
-          <button className="icon-btn" aria-label="Chromatic tuner" onClick={() => void openTuner()}>
-            <AudioWaveform size={18} />
-          </button>
-          <button className="icon-btn" aria-label="Controls" onClick={() => setShowControlsModal(true)}>
-            <SlidersHorizontal size={18} />
-          </button>
-          <button className="icon-btn" aria-label="Focus mode" onClick={() => onFocusModeChange(true)}>
-            <Maximize2 size={18} />
-          </button>
-          <button className="icon-btn" aria-label="Practice help" onClick={onOpenHelp}>
-            <HelpCircle size={18} />
-          </button>
+          <div className="practice-topbar-chips">
+            <button
+              className={`chip ${isHybrid ? 'active' : ''}`}
+              aria-label="Toggle Hybrid practice view"
+              onClick={() => onUpdateSettings({ practiceLayoutMode: isHybrid ? 'STANDARD' : 'HYBRID' })}
+            >
+              <LayoutPanelTop size={14} />
+              Hybrid
+            </button>
+            <button
+              className="chip practice-track-chip"
+              onClick={() => setShowTracksModal(true)}
+            >
+              <Layers size={14} />
+              <span>{activeTrack?.name ?? 'Tracks'}</span>
+            </button>
+          </div>
         </header>
       )}
 
