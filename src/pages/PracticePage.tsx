@@ -639,7 +639,35 @@ export function PracticePage({
               </div>
             </div>
 
-            <div className="practice-topbar-icons">
+            <button
+              className="icon-btn practice-topbar-help"
+              aria-label="Practice help"
+              onClick={onOpenHelp}
+            >
+              <HelpCircle size={18} />
+            </button>
+          </div>
+
+          <div className="practice-topbar-row2">
+            <div className="practice-topbar-chips">
+              <button
+                className={`chip ${isHybrid ? 'active' : ''}`}
+                aria-label="Toggle Hybrid practice view"
+                onClick={() => onUpdateSettings({ practiceLayoutMode: isHybrid ? 'STANDARD' : 'HYBRID' })}
+              >
+                <LayoutPanelTop size={14} />
+                Hybrid
+              </button>
+              <button
+                className="chip practice-track-chip"
+                onClick={() => setShowTracksModal(true)}
+              >
+                <Layers size={14} />
+                <span>{activeTrack?.name ?? 'Tracks'}</span>
+              </button>
+            </div>
+
+            <div className="practice-topbar-tools">
               <button className="icon-btn" aria-label="Chromatic tuner" onClick={() => void openTuner()}>
                 <AudioWaveform size={18} />
               </button>
@@ -649,28 +677,7 @@ export function PracticePage({
               <button className="icon-btn" aria-label="Focus mode" onClick={() => onFocusModeChange(true)}>
                 <Maximize2 size={18} />
               </button>
-              <button className="icon-btn" aria-label="Practice help" onClick={onOpenHelp}>
-                <HelpCircle size={18} />
-              </button>
             </div>
-          </div>
-
-          <div className="practice-topbar-chips">
-            <button
-              className={`chip ${isHybrid ? 'active' : ''}`}
-              aria-label="Toggle Hybrid practice view"
-              onClick={() => onUpdateSettings({ practiceLayoutMode: isHybrid ? 'STANDARD' : 'HYBRID' })}
-            >
-              <LayoutPanelTop size={14} />
-              Hybrid
-            </button>
-            <button
-              className="chip practice-track-chip"
-              onClick={() => setShowTracksModal(true)}
-            >
-              <Layers size={14} />
-              <span>{activeTrack?.name ?? 'Tracks'}</span>
-            </button>
           </div>
         </header>
       )}

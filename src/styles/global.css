@@ -261,7 +261,7 @@ select {
 .practice-topbar {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--outline-variant);
   background: var(--surface-low);
@@ -281,13 +281,14 @@ select {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .practice-topbar-title {
   font-weight: 600;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.25;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -302,11 +303,17 @@ select {
   text-overflow: ellipsis;
 }
 
-.practice-topbar-icons {
+.practice-topbar-help {
+  flex-shrink: 0;
+}
+
+.practice-topbar-row2 {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .practice-topbar-chips {
@@ -314,11 +321,23 @@ select {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  overflow-x: auto;
+  min-width: 0;
+}
+
+.practice-topbar-chips .chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.practice-topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .practice-track-chip {
-  max-width: 190px;
+  max-width: 150px;
 }
 
 .practice-track-chip span {
@@ -327,24 +346,38 @@ select {
   white-space: nowrap;
 }
 
-@media (min-width: 720px) {
+@media (min-width: 768px) {
   .practice-topbar {
     flex-direction: row;
     align-items: center;
-    gap: 10px;
+    justify-content: space-between;
+    gap: 12px;
   }
 
   .practice-topbar-row1 {
-    flex: 1;
-    width: auto;
+    display: contents;
   }
 
-  .practice-topbar-icons {
-    order: 2;
-  }
-
-  .practice-topbar-chips {
+  .practice-topbar-info {
     order: 1;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .practice-topbar-row2 {
+    order: 2;
+    width: auto;
+    flex-shrink: 0;
+    gap: 8px;
+  }
+
+  .practice-topbar-help {
+    order: 3;
+    flex-shrink: 0;
+  }
+
+  .practice-track-chip {
+    max-width: 190px;
   }
 }
 
