@@ -31,7 +31,6 @@ import { ArcadeSummaryModal } from '../components/ArcadeSummaryModal';
 import { ChromaticTunerModal } from '../components/ChromaticTunerModal';
 import { CountInOverlay } from '../components/CountInOverlay';
 import { PracticeControlsSheet } from '../components/PracticeControlsSheet';
-import { HybridNotedropStage } from '../components/visualizers/HybridNotedropStage';
 import { PlayAlongPanel } from '../components/visualizers/PlayAlongPanel';
 import { AbLoopTrainerController } from '../engine/AbLoopTrainerController';
 import { ArcadeScoringEngine } from '../engine/ArcadeScoringEngine';
@@ -565,45 +564,29 @@ export function PracticePage({
     </div>
   );
 
+  const isFretboardTrack = activeCategory === 'GUITAR' || activeCategory === 'BASS';
   const visualizerNode = (
     <div
       className="practice-visualizer-frame"
-      style={isNotedropHybrid ? { border: 'none', background: '#050d1a' } : undefined}
+      style={isFretboardTrack ? { border: isNotedropHybrid ? 'none' : undefined, background: 'var(--bg)' } : undefined}
     >
-      {isNotedropHybrid ? (
-        <HybridNotedropStage
-          timeline={activeTimeline?.fretboard}
-          barRanges={barRanges}
-          currentTick={currentTick}
-          effectiveBpm={effectiveBpm}
-          isPlaying={isPlaying}
-          isBassFallback={activeCategory === 'BASS'}
-          showFloatingTab={settings.showTablature}
-        />
-      ) : (
-        <PlayAlongPanel
-          category={activeCategory}
-          fallbackInstrument={settings.defaultInstrument}
-          timeline={activeTimeline}
-          currentTick={currentTick}
-          effectiveBpm={effectiveBpm}
-          isPlaying={isPlaying}
-          isLandscape={isLandscapeWide}
-          isFocusMode={isFocusMode}
-          isFretboardPerspective={isHybrid ? true : settings.isFretboardPerspective}
-          fretboardZoom={settings.fretboardZoom}
-          onFretboardZoomChange={(zoom) => onUpdateSettings({ fretboardZoom: zoom })}
-          showGhostHand={settings.showGhostHand}
-          showFingerNumbers={settings.showFingerNumbers}
-          colorCodeFingers={settings.colorCodeFingers}
-          pianoSplitMode={settings.pianoSplitMode}
-          pianoKeyCount={settings.pianoKeyCount}
-          showPianoFallingNotes={settings.showPianoFallingNotes}
-          showPianoKeyLabels={settings.showPianoKeyLabels}
-          drumLookaheadBeats={settings.drumLookaheadBeats}
-          enabledDrumLanes={enabledDrumLanes}
-        />
-      )}
+      <PlayAlongPanel
+        category={activeCategory}
+        fallbackInstrument={settings.defaultInstrument}
+        timeline={activeTimeline}
+        barRanges={barRanges}
+        currentTick={currentTick}
+        effectiveBpm={effectiveBpm}
+        isPlaying={isPlaying}
+        showTabOverlay={isNotedropHybrid && settings.showTablature}
+        resolvedTheme={resolvedTheme}
+        pianoSplitMode={settings.pianoSplitMode}
+        pianoKeyCount={settings.pianoKeyCount}
+        showPianoFallingNotes={settings.showPianoFallingNotes}
+        showPianoKeyLabels={settings.showPianoKeyLabels}
+        drumLookaheadBeats={settings.drumLookaheadBeats}
+        enabledDrumLanes={enabledDrumLanes}
+      />
     </div>
   );
 

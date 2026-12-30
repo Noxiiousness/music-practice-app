@@ -12,11 +12,13 @@ import {
   computeRuleOf18FretZ,
   computeTaperedStringX,
   computeTargetNeckSlideZ,
+  computeThreeNeckCameraFraming,
   END_WIDTH,
   HEADSTOCK_STUB_Z,
   MAX_NECK_FRETS,
   NUT_WIDTH,
 } from '../../music/threeNeckMath';
+import type { ResolvedTheme } from '../../utils/practiceLayout';
 import { FloatingHorizontalTabOverlay } from './FloatingHorizontalTabOverlay';
 
 const TICKS_PER_BEAT = 960;
@@ -32,7 +34,8 @@ interface HybridNotedropStageProps {
   effectiveBpm: number;
   isPlaying: boolean;
   isBassFallback: boolean;
-  showFloatingTab: boolean;
+  showTabOverlay?: boolean;
+  resolvedTheme?: ResolvedTheme;
 }
 
 /**
@@ -228,14 +231,18 @@ function createNoteBadgeTexture(fret: number): THREE.CanvasTexture {
 /**
  * Crisp floating fret number texture placed alongside the upper-right neck edge.
  */
-function createFretLabelTexture(fret: number, active: boolean): THREE.CanvasTexture {
+function createFretLabelTexture(fret: number, active: boolean, theme: ResolvedTheme): THREE.CanvasTexture {
   const size = 96;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = active ? '#f5a623' : 'rgba(191, 219, 254, 0.9)';
+    if (theme === 'light') {
+      ctx.fillStyle = active ? '#d97706' : 'rgba(51, 65, 85, 0.78)';
+    } else {
+      ctx.fillStyle = active ? '#f5a623' : 'rgba(203, 213, 225, 0.72)';
+    }
     ctx.font = `${active ? '800' : '600'} 44px Inter, system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -270,7 +277,8 @@ export function HybridNotedropStage({
   effectiveBpm,
   isPlaying,
   isBassFallback,
-  showFloatingTab,
+  showTabOverlay = false,
+  resolvedTheme = 'dark',
 }: HybridNotedropStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({
@@ -279,6 +287,8 @@ export function HybridNotedropStage({
     effectiveBpm,
     isPlaying,
     isBassFallback,
+    showTabOverlay,
+    resolvedTheme,
   });
   propsRef.current = {
     timeline,
@@ -286,6 +296,8 @@ export function HybridNotedropStage({
     effectiveBpm,
     isPlaying,
     isBassFallback,
+    showTabOverlay,
+    resolvedTheme,
   };
 
   const clockRef = useRef({
@@ -337,7 +349,7 @@ export function HybridNotedropStage({
     // Transform hierarchy: diagonalGroup -> tiltGroup -> faceCameraGroup -> neckGroup
     const diagonalGroup = new THREE.Group();
     const tiltGroup = new THREE.Group();
-    tiltGroup.rotation.set(THREE.MathUtils.degToRad(-10), THREE.MathUtils.degToRad(20), 0);
+    tiltGroup.rotation.set(THREE.MathUtils.degToRad(-11), THREE.MathUtils.degToRad(22), 0);
     const faceCameraGroup = new THREE.Group();
     faceCameraGroup.rotation.x = Math.PI / 2;
     const neckGroup = new THREE.Group();
@@ -471,30 +483,31 @@ export function HybridNotedropStage({
     }
 
     // 7. Floating Fret Number Sprites along upper-right edge (+X)
-    const fretLabelSprites = new Map<number, { sprite: THREE.Sprite; isActive: boolean }>();
-    const getFretLabelTex = (fret: number, active: boolean) => {
-      const key = `${fret}_${active ? 'a' : 'n'}`;
+    const fretLabelSprites = new Map<number, { sprite: THREE.Sprite; isActive: boolean; theme: ResolvedTheme }>();
+    const getFretLabelTex = (fret: number, active: boolean, theme: ResolvedTheme) => {
+      const key = `${fret}_${active ? 'a' : 'n'}_${theme}`;
       let tex = fretLabelCache.get(key);
       if (!tex) {
-        tex = createFretLabelTexture(fret, active);
+        tex = createFretLabelTexture(fret, active, theme);
         fretLabelCache.set(key, tex);
       }
       return tex;
     };
 
+    const initialTheme = propsRef.current.resolvedTheme;
     for (let fret = 1; fret <= MAX_NECK_FRETS; fret++) {
       const midZ = computeFretSlotCenterZ(fret);
       const w = computeNeckWidthAtZ(midZ);
       const mat = new THREE.SpriteMaterial({
-        map: getFretLabelTex(fret, false),
+        map: getFretLabelTex(fret, false, initialTheme),
         transparent: true,
         depthTest: false,
       });
       const sprite = new THREE.Sprite(mat);
-      sprite.position.set(w * 0.5 + 0.34, 0.08, midZ);
-      sprite.scale.set(0.46, 0.46, 1);
+      sprite.position.set(w * 0.5 + 0.30, 0.08, midZ);
+      sprite.scale.set(0.50, 0.50, 1);
       neckGroup.add(sprite);
-      fretLabelSprites.set(fret, { sprite, isActive: false });
+      fretLabelSprites.set(fret, { sprite, isActive: false, theme: initialTheme });
       disposables.push(mat);
     }
 
@@ -618,19 +631,36 @@ export function HybridNotedropStage({
 
     let viewW = 1;
     let viewH = 1;
+    let framingInitialized = false;
+    let targetCamZ = 16.5;
+    let targetDiagRad = THREE.MathUtils.degToRad(42);
+    let targetOffsetX = -0.35;
+    let targetOffsetY = 0;
+
+    const applyFraming = (instant: boolean) => {
+      const framing = computeThreeNeckCameraFraming(viewW, viewH, Boolean(propsRef.current.showTabOverlay));
+      camera.fov = framing.fovDeg;
+      camera.aspect = viewW / Math.max(1, viewH);
+      camera.updateProjectionMatrix();
+      targetCamZ = framing.cameraZ;
+      targetDiagRad = THREE.MathUtils.degToRad(framing.diagonalAngleDeg);
+      targetOffsetX = framing.offsetX;
+      targetOffsetY = framing.offsetY;
+      if (instant) {
+        camera.position.set(0, 0, targetCamZ);
+        diagonalGroup.rotation.z = targetDiagRad;
+        diagonalGroup.position.set(targetOffsetX, targetOffsetY, 0);
+      }
+    };
+
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       viewW = rect.width;
       viewH = rect.height;
       renderer.setSize(viewW, viewH, false);
-      camera.aspect = viewW / viewH;
-      camera.updateProjectionMatrix();
-
-      const isWide = viewW / Math.max(1, viewH) >= 1.1;
-      diagonalGroup.rotation.z = THREE.MathUtils.degToRad(isWide ? 40 : 36);
-      diagonalGroup.position.set(isWide ? -0.35 : -0.15, isWide ? -0.15 : -0.45, 0);
-      camera.position.set(0, 0, isWide ? 11.4 : 13.8);
+      applyFraming(!framingInitialized);
+      framingInitialized = true;
     };
 
     const observer = new ResizeObserver(resize);
@@ -682,6 +712,17 @@ export function HybridNotedropStage({
       smoothSlideZ += (targetSlideZ - smoothSlideZ) * lerpAlpha;
       neckGroup.position.z = -smoothSlideZ;
 
+      // Keep camera framing responsive when toggling Hybrid / Normal mode
+      const liveFraming = computeThreeNeckCameraFraming(viewW, viewH, Boolean(p.showTabOverlay));
+      targetCamZ = liveFraming.cameraZ;
+      targetDiagRad = THREE.MathUtils.degToRad(liveFraming.diagonalAngleDeg);
+      targetOffsetX = liveFraming.offsetX;
+      targetOffsetY = liveFraming.offsetY;
+      camera.position.z += (targetCamZ - camera.position.z) * lerpAlpha;
+      diagonalGroup.rotation.z += (targetDiagRad - diagonalGroup.rotation.z) * lerpAlpha;
+      diagonalGroup.position.x += (targetOffsetX - diagonalGroup.position.x) * lerpAlpha;
+      diagonalGroup.position.y += (targetOffsetY - diagonalGroup.position.y) * lerpAlpha;
+
       const activeNotes = activeBeat?.notes ?? [];
       const activeFretSet = new Set<number>(activeNotes.map((n) => n.fret));
       const activeByString = new Map<number, number>();
@@ -690,15 +731,17 @@ export function HybridNotedropStage({
         activeByString.set(sIdx, n.fret);
       }
 
-      // Update floating fret number highlights
+      // Update floating fret number highlights & theme color
+      const curTheme = p.resolvedTheme;
       for (const [fret, entry] of fretLabelSprites.entries()) {
         const shouldBeActive = activeFretSet.has(fret);
-        if (entry.isActive !== shouldBeActive) {
+        if (entry.isActive !== shouldBeActive || entry.theme !== curTheme) {
           entry.isActive = shouldBeActive;
+          entry.theme = curTheme;
           const mat = entry.sprite.material as THREE.SpriteMaterial;
-          mat.map = getFretLabelTex(fret, shouldBeActive);
+          mat.map = getFretLabelTex(fret, shouldBeActive, curTheme);
           mat.needsUpdate = true;
-          entry.sprite.scale.setScalar(shouldBeActive ? 0.56 : 0.46);
+          entry.sprite.scale.setScalar(shouldBeActive ? 0.58 : 0.50);
         }
       }
 
@@ -746,7 +789,7 @@ export function HybridNotedropStage({
           mat.needsUpdate = true;
         }
         sprite.position.set(noteX, 0.145, noteZ);
-        sprite.scale.set(0.56, 0.56, 1);
+        sprite.scale.set(0.64, 0.64, 1);
         sprite.visible = true;
       }
 
@@ -775,7 +818,7 @@ export function HybridNotedropStage({
       <canvas ref={canvasRef} className="notedrop-neck-canvas" />
 
       {/* Layer 2: Strictly unrotated (0°) floating horizontal 6-line tab overlay */}
-      {showFloatingTab && (
+      {showTabOverlay && (
         <FloatingHorizontalTabOverlay
           timeline={timeline}
           barRanges={barRanges}
@@ -783,6 +826,7 @@ export function HybridNotedropStage({
           effectiveBpm={effectiveBpm}
           isPlaying={isPlaying}
           isBassFallback={isBassFallback}
+          resolvedTheme={resolvedTheme}
         />
       )}
     </div>

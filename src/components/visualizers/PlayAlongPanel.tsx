@@ -1,24 +1,21 @@
+import type { BarTickRange } from '../../engine/practiceModels';
 import type { DrumLane, TrackCategory, TrackPlayAlongTimeline } from '../../music/playAlongModels';
 import type { InstrumentType, PianoKeyCount, PianoSplitMode } from '../../storage/db';
+import type { ResolvedTheme } from '../../utils/practiceLayout';
 import { DrumHighwayCanvas } from './DrumHighwayCanvas';
-import { FretboardCanvas } from './FretboardCanvas';
+import { HybridNotedropStage } from './HybridNotedropStage';
 import { PianoCanvas } from './PianoCanvas';
 
 interface PlayAlongPanelProps {
   category: TrackCategory;
   fallbackInstrument: InstrumentType;
   timeline?: TrackPlayAlongTimeline;
+  barRanges: BarTickRange[];
   currentTick: number;
   effectiveBpm: number;
   isPlaying: boolean;
-  isLandscape: boolean;
-  isFocusMode: boolean;
-  isFretboardPerspective: boolean;
-  fretboardZoom: number;
-  onFretboardZoomChange: (zoom: number) => void;
-  showGhostHand: boolean;
-  showFingerNumbers: boolean;
-  colorCodeFingers: boolean;
+  showTabOverlay?: boolean;
+  resolvedTheme?: ResolvedTheme;
   pianoSplitMode: PianoSplitMode;
   pianoKeyCount: PianoKeyCount;
   showPianoFallingNotes: boolean;
@@ -31,17 +28,12 @@ export function PlayAlongPanel({
   category,
   fallbackInstrument,
   timeline,
+  barRanges,
   currentTick,
   effectiveBpm,
   isPlaying,
-  isLandscape,
-  isFocusMode,
-  isFretboardPerspective,
-  fretboardZoom,
-  onFretboardZoomChange,
-  showGhostHand,
-  showFingerNumbers,
-  colorCodeFingers,
+  showTabOverlay = false,
+  resolvedTheme = 'dark',
   pianoSplitMode,
   pianoKeyCount,
   showPianoFallingNotes,
@@ -80,19 +72,15 @@ export function PlayAlongPanel({
   }
 
   return (
-    <FretboardCanvas
+    <HybridNotedropStage
       timeline={timeline?.fretboard}
+      barRanges={barRanges}
       currentTick={currentTick}
-      isBassFallback={effectiveCategory === 'BASS'}
-      isPerspective={isFretboardPerspective}
-      zoom={fretboardZoom}
-      onZoomChange={onFretboardZoomChange}
-      showGhostHand={showGhostHand}
-      showFingerNumbers={showFingerNumbers}
-      colorCodeFingers={colorCodeFingers}
-      isLandscape={isLandscape}
-      isFocusMode={isFocusMode}
+      effectiveBpm={effectiveBpm}
       isPlaying={isPlaying}
+      isBassFallback={effectiveCategory === 'BASS'}
+      showTabOverlay={showTabOverlay}
+      resolvedTheme={resolvedTheme}
     />
   );
 }

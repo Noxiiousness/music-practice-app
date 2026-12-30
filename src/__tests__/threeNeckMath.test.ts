@@ -5,6 +5,7 @@ import {
   computeRuleOf18FretZ,
   computeTaperedStringX,
   computeTargetNeckSlideZ,
+  computeThreeNeckCameraFraming,
   END_WIDTH,
   MAX_NECK_FRETS,
   NUT_WIDTH,
@@ -48,7 +49,24 @@ describe('threeNeckMath', () => {
 
   it('keeps low frets near the nut and smoothly slides higher solos', () => {
     const lowZ = computeTargetNeckSlideZ(1);
-    expect(lowZ).toBeCloseTo(computeTargetNeckSlideZ(4), 5);
+    expect(lowZ).toBeCloseTo(computeTargetNeckSlideZ(5), 5);
     expect(computeTargetNeckSlideZ(14)).toBeGreaterThan(lowZ);
+  });
+
+  it('frames a relaxed diagonal sweep showing ~10–12 frets in portrait and landscape', () => {
+    const portrait = computeThreeNeckCameraFraming(390, 500, false);
+    const portraitHybrid = computeThreeNeckCameraFraming(390, 500, true);
+    const split = computeThreeNeckCameraFraming(390, 240, false);
+    const wide = computeThreeNeckCameraFraming(1024, 500, true);
+
+    for (const f of [portrait, portraitHybrid, split, wide]) {
+      expect(f.fovDeg).toBeGreaterThanOrEqual(30);
+      expect(f.fovDeg).toBeLessThanOrEqual(35);
+      expect(f.diagonalAngleDeg).toBeGreaterThanOrEqual(40);
+      expect(f.diagonalAngleDeg).toBeLessThanOrEqual(48);
+      expect(f.cameraZ).toBeGreaterThanOrEqual(14.8);
+    }
+    expect(portraitHybrid.offsetY).toBeLessThan(portrait.offsetY);
+    expect(portrait.offsetY).toBe(0);
   });
 });

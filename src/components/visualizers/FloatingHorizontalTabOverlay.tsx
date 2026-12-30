@@ -6,6 +6,7 @@ import {
 } from '../../music/notedropGeometry';
 import type { FretboardTrackTimeline } from '../../music/playAlongModels';
 import { formatBendIntervalBadge } from '../../music/visualizerMath';
+import type { ResolvedTheme } from '../../utils/practiceLayout';
 
 const TICKS_PER_BEAT = 960;
 
@@ -16,6 +17,7 @@ interface FloatingHorizontalTabOverlayProps {
   effectiveBpm: number;
   isPlaying: boolean;
   isBassFallback: boolean;
+  resolvedTheme?: ResolvedTheme;
 }
 
 function displayTabLabel(raw: string, index: number, stringCount: number): string {
@@ -30,6 +32,7 @@ export function FloatingHorizontalTabOverlay({
   effectiveBpm,
   isPlaying,
   isBassFallback,
+  resolvedTheme = 'dark',
 }: FloatingHorizontalTabOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({
@@ -39,6 +42,7 @@ export function FloatingHorizontalTabOverlay({
     effectiveBpm,
     isPlaying,
     isBassFallback,
+    resolvedTheme,
   });
   propsRef.current = {
     timeline,
@@ -47,6 +51,7 @@ export function FloatingHorizontalTabOverlay({
     effectiveBpm,
     isPlaying,
     isBassFallback,
+    resolvedTheme,
   };
 
   const clockRef = useRef({
@@ -60,7 +65,7 @@ export function FloatingHorizontalTabOverlay({
     clockRef.current.lastPropTick = currentTick;
     clockRef.current.lastPropTimeMs = performance.now();
     clockRef.current.kick();
-  }, [currentTick, isPlaying, effectiveBpm, timeline, barRanges]);
+  }, [currentTick, isPlaying, effectiveBpm, timeline, barRanges, resolvedTheme]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -117,14 +122,22 @@ export function FloatingHorizontalTabOverlay({
       const fadeLeftPx = Math.max(42, playheadX - lineStartX);
       const fadeRightStartX = width - Math.max(56, width * 0.14);
 
+      const isLight = p.resolvedTheme === 'light';
+      const lineRgb = isLight ? '71, 85, 105' : '148, 163, 184';
+      const labelColor = isLight ? 'rgba(51, 65, 85, 0.85)' : 'rgba(203, 213, 225, 0.78)';
+      const upcomingColor = isLight ? '#1e293b' : '#e2e8f0';
+      const activeColor = isLight ? '#d97706' : '#f5a623';
+      const slurMutedColor = isLight ? 'rgba(51, 65, 85, 0.72)' : 'rgba(203, 213, 225, 0.72)';
+      const slurActiveColor = isLight ? '#b45309' : '#fbbf24';
+
       // 1. Thin crisp horizontal string lines fading gently out on both edges
       for (let sIdx = 0; sIdx < stringCount; sIdx++) {
         const y = lineY(sIdx);
         const grad = ctx.createLinearGradient(lineStartX, y, lineEndX, y);
-        grad.addColorStop(0, 'rgba(148, 190, 235, 0)');
-        grad.addColorStop(0.08, 'rgba(148, 190, 235, 0.28)');
-        grad.addColorStop(0.86, 'rgba(148, 190, 235, 0.28)');
-        grad.addColorStop(1, 'rgba(148, 190, 235, 0)');
+        grad.addColorStop(0, `rgba(${lineRgb}, 0)`);
+        grad.addColorStop(0.08, `rgba(${lineRgb}, 0.28)`);
+        grad.addColorStop(0.86, `rgba(${lineRgb}, 0.28)`);
+        grad.addColorStop(1, `rgba(${lineRgb}, 0)`);
         ctx.strokeStyle = grad;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -133,7 +146,7 @@ export function FloatingHorizontalTabOverlay({
         ctx.stroke();
 
         // String label on left edge (e B G D A E)
-        ctx.fillStyle = 'rgba(191, 219, 254, 0.82)';
+        ctx.fillStyle = labelColor;
         ctx.font = '600 10.5px Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -148,7 +161,7 @@ export function FloatingHorizontalTabOverlay({
         if (bx < lineStartX || bx > lineEndX) continue;
         const alpha = computeTabNoteOpacity(bx, playheadX, fadeLeftPx, fadeRightStartX, width) * 0.45;
         if (alpha <= 0.02) continue;
-        ctx.strokeStyle = `rgba(148, 190, 235, ${alpha})`;
+        ctx.strokeStyle = `rgba(${lineRgb}, ${alpha})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(bx, topLineY);
@@ -160,12 +173,12 @@ export function FloatingHorizontalTabOverlay({
       ctx.save();
       const phGlow = ctx.createLinearGradient(playheadX - 10, 0, playheadX + 10, 0);
       phGlow.addColorStop(0, 'rgba(245, 166, 35, 0)');
-      phGlow.addColorStop(0.5, 'rgba(245, 166, 35, 0.18)');
+      phGlow.addColorStop(0.5, isLight ? 'rgba(217, 119, 6, 0.14)' : 'rgba(245, 166, 35, 0.18)');
       phGlow.addColorStop(1, 'rgba(245, 166, 35, 0)');
       ctx.fillStyle = phGlow;
       ctx.fillRect(playheadX - 10, topLineY - 8, 20, botLineY - topLineY + 16);
 
-      ctx.strokeStyle = '#f5a623';
+      ctx.strokeStyle = activeColor;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(playheadX, topLineY);
@@ -173,7 +186,7 @@ export function FloatingHorizontalTabOverlay({
       ctx.stroke();
 
       // Tick marks above high e and below low E
-      ctx.fillStyle = '#f5a623';
+      ctx.fillStyle = activeColor;
       ctx.beginPath();
       ctx.roundRect(playheadX - 1.5, topLineY - 7, 3, 6, 1.5);
       ctx.roundRect(playheadX - 1.5, botLineY + 1, 3, 6, 1.5);
@@ -215,14 +228,14 @@ export function FloatingHorizontalTabOverlay({
 
               ctx.save();
               ctx.globalAlpha = Math.max(0.2, opacity * 0.9);
-              ctx.strokeStyle = isActive ? '#fbbf24' : 'rgba(191, 219, 254, 0.72)';
+              ctx.strokeStyle = isActive ? slurActiveColor : slurMutedColor;
               ctx.lineWidth = 1.2;
               ctx.beginPath();
               ctx.moveTo(x + 2, arcStartY);
               ctx.quadraticCurveTo(midX, ctrlY, x2 - 2, arcStartY);
               ctx.stroke();
 
-              ctx.fillStyle = isActive ? '#fcd34d' : 'rgba(191, 219, 254, 0.85)';
+              ctx.fillStyle = isActive ? activeColor : labelColor;
               ctx.font = '700 8px Inter, system-ui, sans-serif';
               ctx.textAlign = 'center';
               ctx.textBaseline = curveUp ? 'bottom' : 'top';
@@ -237,14 +250,14 @@ export function FloatingHorizontalTabOverlay({
             const peakY = y - 15;
             ctx.save();
             ctx.globalAlpha = Math.max(0.25, opacity);
-            ctx.strokeStyle = isActive ? '#fbbf24' : 'rgba(251, 191, 36, 0.72)';
+            ctx.strokeStyle = isActive ? slurActiveColor : 'rgba(217, 119, 6, 0.72)';
             ctx.lineWidth = 1.25;
             ctx.beginPath();
             ctx.moveTo(x + 5, y - 2);
             ctx.quadraticCurveTo(x + 15, y - 4, endX, peakY);
             ctx.stroke();
 
-            ctx.fillStyle = isActive ? '#fde68a' : 'rgba(253, 230, 138, 0.8)';
+            ctx.fillStyle = isActive ? activeColor : labelColor;
             ctx.font = '700 7.5px Inter, system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
@@ -277,7 +290,7 @@ export function FloatingHorizontalTabOverlay({
           // Fret number
           ctx.save();
           ctx.globalAlpha = opacity;
-          ctx.fillStyle = isActive ? '#f5a623' : '#e2eeff';
+          ctx.fillStyle = isActive ? activeColor : upcomingColor;
           ctx.font = isActive
             ? '700 13px Inter, system-ui, sans-serif'
             : '600 11.5px Inter, system-ui, sans-serif';

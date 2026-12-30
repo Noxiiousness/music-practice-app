@@ -59,18 +59,64 @@ export function computeTaperedStringX(
   return (0.42 - norm * 0.84) * widthAtZ;
 }
 
+export interface ThreeNeckCameraFraming {
+  fovDeg: number;
+  cameraZ: number;
+  diagonalAngleDeg: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+/**
+ * Computes responsive camera distance, diagonal sweep (42–47° from vertical),
+ * and framing offsets so ~10–12 frets + nut/headstock stub stay comfortably
+ * visible in portrait mobile without clipping upper-right fret numbers.
+ */
+export function computeThreeNeckCameraFraming(
+  width: number,
+  height: number,
+  showTabOverlay: boolean
+): ThreeNeckCameraFraming {
+  const safeW = Math.max(120, width);
+  const safeH = Math.max(120, height);
+  const aspect = Math.max(0.45, safeW / safeH);
+
+  const fovDeg = 34;
+  const t = Math.max(0, Math.min(1, (aspect - 0.75) / 1.15));
+  const diagonalAngleDeg = 42 + t * 5;
+
+  const targetDiagonalSpan = 14.4;
+  const tanHalf = Math.tan(((fovDeg * 0.5) * Math.PI) / 180);
+  const rad = (diagonalAngleDeg * Math.PI) / 180;
+  const zForX = (targetDiagonalSpan * Math.sin(rad)) / (2 * tanHalf * aspect);
+  const zForY = (targetDiagonalSpan * Math.cos(rad)) / (2 * tanHalf);
+  const cameraZ = Math.max(14.8, Math.min(24.5, Math.max(zForX, zForY)));
+
+  const offsetX = aspect < 1.0 ? -0.42 : -0.25;
+  const offsetY = showTabOverlay ? (aspect < 1.0 ? -0.55 : -0.25) : 0.0;
+
+  return {
+    fovDeg,
+    cameraZ,
+    diagonalAngleDeg,
+    offsetX,
+    offsetY,
+  };
+}
+
 /**
  * Computes the Z coordinate along the neck the camera smoothly slides toward
- * during playback. Low frets keep the bone nut & headstock stub framed cleanly.
+ * during playback. Low frets keep the bone nut & headstock stub framed cleanly
+ * while exposing ~10–12 frets comfortably.
  */
 export function computeTargetNeckSlideZ(
   anchorFret: number,
   maxFrets: number = MAX_NECK_FRETS
 ): number {
   const clamped = Math.max(1, Math.min(maxFrets - 2, anchorFret));
-  if (clamped <= 4) {
-    return computeFretSlotCenterZ(4);
+  if (clamped <= 5) {
+    return computeFretSlotCenterZ(5);
   }
-  const maxFocusZ = computeFretSlotCenterZ(Math.max(4, maxFrets - 4));
+  const maxFocusZ = computeFretSlotCenterZ(Math.max(5, maxFrets - 5));
   return Math.min(maxFocusZ, computeFretSlotCenterZ(clamped + 1));
 }
