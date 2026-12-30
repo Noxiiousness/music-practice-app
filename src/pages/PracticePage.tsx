@@ -4,6 +4,7 @@ import {
   ChevronUp,
   HelpCircle,
   Layers,
+  LayoutPanelTop,
   Maximize2,
   Mic,
   MicOff,
@@ -25,7 +26,6 @@ import {
   AlphaTabStage,
   type AlphaTabStageHandle,
   type AlphaTabTrackInfo,
-  type NotationMode,
 } from '../components/AlphaTabStage';
 import { ArcadeSummaryModal } from '../components/ArcadeSummaryModal';
 import { ChromaticTunerModal } from '../components/ChromaticTunerModal';
@@ -55,6 +55,7 @@ import {
 } from '../music/playAlongModels';
 import type { AppSettings, StoredScore } from '../storage/db';
 import { formatDurationSeconds } from '../utils/dateFormatter';
+import { resolvePracticeNotationConfig, type ResolvedTheme } from '../utils/practiceLayout';
 
 export interface SessionLogExtras {
   accuracyPercent?: number;
@@ -84,12 +85,6 @@ interface PracticePageProps {
   onLogSession: (durationSeconds: number, bpm: number, extras?: SessionLogExtras) => Promise<void>;
 }
 
-function defaultNotationForCategory(category: TrackCategory): NotationMode {
-  if (category === 'DRUMS') return 'DRUMS';
-  if (category === 'PIANO') return 'SCORE_ONLY';
-  return 'SCORE_TAB';
-}
-
 export function PracticePage({
   score,
   settings,
@@ -115,13 +110,6 @@ export function PracticePage({
   const [barRanges, setBarRanges] = useState<BarTickRange[]>([]);
   const [timelines, setTimelines] = useState<Record<number, TrackPlayAlongTimeline>>({});
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
-  const [notationMode, setNotationMode] = useState<NotationMode>(
-    settings.showSheetMusic && settings.showTablature
-      ? 'SCORE_TAB'
-      : settings.showSheetMusic
-        ? 'SCORE_ONLY'
-        : 'TAB_ONLY'
-  );
   const [playbackSpeed, setPlaybackSpeed] = useState(settings.defaultPlaySpeed);
   const [baseBpm, setBaseBpm] = useState(score?.bpm ?? 100);
   const [isLooping, setIsLooping] = useState(false);
@@ -135,6 +123,9 @@ export function PracticePage({
   const [loggedToast, setLoggedToast] = useState<string | null>(null);
   const [enabledDrumLanes, setEnabledDrumLanes] = useState<DrumLane[]>(ALL_DRUM_LANES);
   const [isLandscapeWide, setIsLandscapeWide] = useState(false);
+  const [systemPrefersDark, setSystemPrefersDark] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
 
   // DSP, Input & Mode State
   const [practiceMode, setPracticeMode] = useState<PracticeMode>('ARCADE');
@@ -204,6 +195,17 @@ export function PracticePage({
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setSystemPrefersDark(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  const resolvedTheme: ResolvedTheme =
+    settings.themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : settings.themeMode;
 
   const syncArcadeStats = () => {
     const eng = arcadeRef.current;
@@ -478,7 +480,17 @@ export function PracticePage({
     window.setTimeout(() => setLoggedToast(null), 2400);
   };
 
-  const useSideBySideDrums = isLandscapeWide && activeCategory === 'DRUMS' && settings.showScorePanel && settings.showVisualizerPanel;
+  const isHybrid = settings.practiceLayoutMode === 'HYBRID';
+  const resolvedNotation = resolvePracticeNotationConfig({
+    showSheetMusic: settings.showSheetMusic,
+    showTablature: settings.showTablature,
+    practiceLayoutMode: settings.practiceLayoutMode,
+    scrollingLayout: settings.scrollingLayout,
+    activeCategory,
+  });
+  const effectiveShowScore = settings.showScorePanel && resolvedNotation.isNotationVisible;
+  const effectiveShowVisualizer = settings.showVisualizerPanel || !effectiveShowScore;
+  const useSideBySideDrums = !isHybrid && isLandscapeWide && activeCategory === 'DRUMS' && effectiveShowScore && effectiveShowVisualizer;
   const vizTitle = activeCategory === 'GUITAR' ? 'Fretboard' : activeCategory === 'BASS' ? 'Bass Fretboard' : activeCategory === 'PIANO' ? 'Piano' : activeCategory === 'DRUMS' ? 'Drum Highway' : 'Visualizer';
 
   const scoreNode = !score ? (
@@ -490,16 +502,16 @@ export function PracticePage({
       <button className="btn btn-primary" onClick={onOpenLibrary}>Open Library</button>
     </div>
   ) : (
-    <div
-      className="alphatab-card"
-      style={settings.showScorePanel ? undefined : { height: 0, flex: 'none', border: 'none', opacity: 0, pointerEvents: 'none' }}
-    >
+    <div className="alphatab-card">
       <AlphaTabStage
         ref={stageRef}
         score={score}
         activeTrackIndex={activeTrackIndex}
-        notationMode={notationMode}
-        scrollingLayout={settings.scrollingLayout}
+        staveProfile={resolvedNotation.staveProfile}
+        scrollingLayout={resolvedNotation.layoutMode}
+        scale={resolvedNotation.scale}
+        isHybridFade={isHybrid}
+        resolvedTheme={resolvedTheme}
         playbackSpeed={playbackSpeed}
         backingTrackVolume={settings.backingTrackVolume}
         highContrastStaff={settings.highContrastStaff}
@@ -511,7 +523,6 @@ export function PracticePage({
           setBarRanges(info.barRanges);
           setTimelines(info.timelines);
           setActiveTrackIndex(0);
-          setNotationMode(defaultNotationForCategory(info.tracks[0]?.category ?? 'GUITAR'));
           setErrorMsg(null);
         }}
         onPlayerReady={setIsPlayerReady}
@@ -546,11 +557,12 @@ export function PracticePage({
         }}
         onError={setErrorMsg}
       />
+      {isHybrid && <div className="alphatab-hybrid-vignette" aria-hidden="true" />}
     </div>
   );
 
   const visualizerNode = (
-    <div style={{ flex: settings.showScorePanel ? (isLandscapeWide ? 0.8 : 0.72) : 1, minHeight: isLandscapeWide ? 150 : 165, overflow: 'hidden', borderRadius: 12, border: '1px solid var(--outline-variant)', background: '#0A0E17' }}>
+    <div className="practice-visualizer-frame">
       <PlayAlongPanel
         category={activeCategory}
         fallbackInstrument={settings.defaultInstrument}
@@ -560,7 +572,9 @@ export function PracticePage({
         isPlaying={isPlaying}
         isLandscape={isLandscapeWide}
         isFocusMode={isFocusMode}
-        isFretboardPerspective={settings.isFretboardPerspective}
+        isFretboardPerspective={isHybrid ? true : settings.isFretboardPerspective}
+        fretboardZoom={settings.fretboardZoom}
+        onFretboardZoomChange={(zoom) => onUpdateSettings({ fretboardZoom: zoom })}
         showGhostHand={settings.showGhostHand}
         showFingerNumbers={settings.showFingerNumbers}
         colorCodeFingers={settings.colorCodeFingers}
@@ -573,6 +587,24 @@ export function PracticePage({
       />
     </div>
   );
+
+  const panesClassName = [
+    'practice-panes',
+    useSideBySideDrums ? 'practice-panes--drums-side' : '',
+    isHybrid ? 'practice-panes--hybrid' : '',
+  ].filter(Boolean).join(' ');
+
+  const scorePaneClassName = [
+    'practice-score-pane',
+    isHybrid ? 'practice-score-pane--hybrid' : '',
+    isHybrid && resolvedNotation.staveProfile === 'SCORE_TAB' ? 'practice-score-pane--hybrid-tall' : '',
+    !effectiveShowScore ? 'practice-score-pane--hidden' : '',
+  ].filter(Boolean).join(' ');
+
+  const visualizerPaneClassName = [
+    'practice-visualizer-pane',
+    !effectiveShowScore || isHybrid ? 'practice-visualizer-pane--expanded' : '',
+  ].filter(Boolean).join(' ');
 
   return (
     <div className="practice-shell">
@@ -587,6 +619,14 @@ export function PracticePage({
             </div>
           </div>
 
+          <button
+            className={`chip ${isHybrid ? 'active' : ''}`}
+            aria-label="Toggle Hybrid practice view"
+            onClick={() => onUpdateSettings({ practiceLayoutMode: isHybrid ? 'STANDARD' : 'HYBRID' })}
+          >
+            <LayoutPanelTop size={14} />
+            Hybrid
+          </button>
           <button className="chip" onClick={() => setShowTracksModal(true)}>
             <Layers size={14} />
             {activeTrack?.name ?? 'Tracks'}
@@ -617,64 +657,92 @@ export function PracticePage({
         </button>
       )}
 
-      <div className="practice-stage" style={{ position: 'relative', ...(useSideBySideDrums ? { flexDirection: 'row', gap: 10 } : {}) }}>
-        {useSideBySideDrums ? (
-          <>
-            <div style={{ flex: 0.62, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {!isFocusMode && (
-                <button className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => onUpdateSettings({ showScorePanel: false })}>
-                  Sheet Music <ChevronUp size={14} />
-                </button>
-              )}
-              {scoreNode}
-            </div>
-            <div style={{ flex: 0.38, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {!isFocusMode && (
-                <button className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => onUpdateSettings({ showVisualizerPanel: false })}>
-                  {vizTitle} <ChevronUp size={14} />
-                </button>
-              )}
-              <div style={{ flex: 1, minHeight: 0, borderRadius: 12, overflow: 'hidden' }}>{visualizerNode}</div>
-            </div>
-          </>
-        ) : (
-          <>
-            {!isFocusMode && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <button className="chip" onClick={() => onUpdateSettings({ showScorePanel: !settings.showScorePanel })}>
-                  Sheet Music {settings.showScorePanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  {practiceMode === 'WAIT' && (
-                    <button className="chip" onClick={() => {
-                      const res = waitCtrlRef.current.skipCurrentTarget();
-                      if (res.type === 'ADVANCE_TO') stageRef.current?.seekToTick(res.nextTarget.startTick);
-                    }}>
-                      <SkipForward size={13} /> Skip
-                    </button>
-                  )}
-                  {practiceMode === 'ARCADE' && (perfectCount + goodCount + missCount > 0) && (
-                    <span className="badge tabular-nums">x{comboStreak} • {Math.round(arcadeRef.current.currentAccuracyPercent())}%</span>
-                  )}
-                  {detectedNote && isMicListening && (
-                    <span className="badge tabular-nums" style={{ color: 'var(--primary)' }}>
-                      {detectedNote.drumLane ?? midiNoteName(detectedNote.midiNote)}
-                    </span>
-                  )}
-                  {loggedToast && <span className="badge tabular-nums" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>{loggedToast}</span>}
-                  {errorMsg && <span className="badge" style={{ background: 'var(--error-container)', color: 'var(--error)' }}>{errorMsg}</span>}
-                </div>
-              </div>
-            )}
-            {scoreNode}
-            {!isFocusMode && (
-              <button className="chip" style={{ alignSelf: 'flex-start' }} onClick={() => onUpdateSettings({ showVisualizerPanel: !settings.showVisualizerPanel })}>
-                {vizTitle} {settings.showVisualizerPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      <div className="practice-stage" style={{ position: 'relative' }}>
+        {!isFocusMode && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                className={`chip ${settings.showSheetMusic ? 'active' : ''}`}
+                aria-label="Toggle Sheet Music"
+                onClick={() => onUpdateSettings({ showSheetMusic: !settings.showSheetMusic })}
+              >
+                Sheet
               </button>
-            )}
-            {settings.showVisualizerPanel && visualizerNode}
-          </>
+              <button
+                className={`chip ${settings.showTablature ? 'active' : ''}`}
+                aria-label="Toggle Easy Tab"
+                onClick={() => onUpdateSettings({ showTablature: !settings.showTablature })}
+              >
+                Easy Tab
+              </button>
+              {resolvedNotation.isNotationVisible && (
+                <button
+                  className="chip"
+                  aria-label="Collapse or expand score panel"
+                  onClick={() => onUpdateSettings({ showScorePanel: !settings.showScorePanel })}
+                >
+                  {isHybrid ? 'Tab Strip' : 'Score'} {settings.showScorePanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              )}
+              {!resolvedNotation.isNotationVisible && (
+                <span className="badge" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
+                  Visualizer Focus
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {practiceMode === 'WAIT' && (
+                <button className="chip" onClick={() => {
+                  const res = waitCtrlRef.current.skipCurrentTarget();
+                  if (res.type === 'ADVANCE_TO') stageRef.current?.seekToTick(res.nextTarget.startTick);
+                }}>
+                  <SkipForward size={13} /> Skip
+                </button>
+              )}
+              {practiceMode === 'ARCADE' && (perfectCount + goodCount + missCount > 0) && (
+                <span className="badge tabular-nums">x{comboStreak} • {Math.round(arcadeRef.current.currentAccuracyPercent())}%</span>
+              )}
+              {detectedNote && isMicListening && (
+                <span className="badge tabular-nums" style={{ color: 'var(--primary)' }}>
+                  {detectedNote.drumLane ?? midiNoteName(detectedNote.midiNote)}
+                </span>
+              )}
+              {loggedToast && <span className="badge tabular-nums" style={{ background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>{loggedToast}</span>}
+              {errorMsg && <span className="badge" style={{ background: 'var(--error-container)', color: 'var(--error)' }}>{errorMsg}</span>}
+            </div>
+          </div>
         )}
+
+        <div className={panesClassName}>
+          <div className={scorePaneClassName}>
+            {scoreNode}
+          </div>
+
+          {effectiveShowVisualizer && (
+            <div className={visualizerPaneClassName}>
+              {!isFocusMode && effectiveShowScore && (
+                <button
+                  className="chip"
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => onUpdateSettings({ showVisualizerPanel: !settings.showVisualizerPanel })}
+                >
+                  {vizTitle} {settings.showVisualizerPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              )}
+              {visualizerNode}
+            </div>
+          )}
+
+          {!isFocusMode && effectiveShowScore && !effectiveShowVisualizer && (
+            <button
+              className="chip"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => onUpdateSettings({ showVisualizerPanel: true })}
+            >
+              {vizTitle} <ChevronDown size={14} />
+            </button>
+          )}
+        </div>
 
         {countInBeat !== null && <CountInOverlay beatNumber={countInBeat} />}
       </div>
@@ -756,7 +824,6 @@ export function PracticePage({
                       className={`chip ${activeTrackIndex === track.index ? 'active' : ''}`}
                       onClick={() => {
                         setActiveTrackIndex(track.index);
-                        setNotationMode(defaultNotationForCategory(track.category));
                         setShowTracksModal(false);
                       }}
                     >
@@ -794,7 +861,6 @@ export function PracticePage({
           abLoopAutoBump={abLoopAutoBump}
           countInEnabled={countInEnabled}
           countInClickEnabled={countInClickEnabled}
-          notationMode={notationMode}
           playbackSpeed={playbackSpeed}
           baseBpm={baseBpm}
           settings={settings}
@@ -812,7 +878,6 @@ export function PracticePage({
           onToggleCountIn={() => setCountInEnabled((v) => !v)}
           onToggleCountInClick={() => setCountInClickEnabled((v) => !v)}
           onSetSpeed={(spd) => setPlaybackSpeed(Math.max(0.1, Math.min(1.5, spd)))}
-          onSelectNotation={setNotationMode}
           onUpdateSettings={onUpdateSettings}
           onToggleDrumLane={toggleDrumLane}
           onClose={() => setShowControlsModal(false)}

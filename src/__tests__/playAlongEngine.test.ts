@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { solveAutoFingering } from '../music/autoFingeringSolver';
 import {
   anticipationProgress,
+  clampFretboardZoom,
+  computeFretboardCameraTarget,
   computeTargetStartFret,
   computeVisibleFretCount,
   dampedStringVibrationAmplitude,
+  evaluatePitchCurve,
+  formatBendIntervalBadge,
   normalizedFretU,
   stepCriticallyDampedSpring,
 } from '../music/visualizerMath';
@@ -108,5 +112,52 @@ describe('visualizerMath', () => {
       expect(value).toBeLessThanOrEqual(10.01);
     }
     expect(value).toBeCloseTo(10, 2);
+  });
+
+  it('clamps zoom and computes bounded 2D camera targets', () => {
+    expect(clampFretboardZoom(0.2)).toBe(0.85);
+    expect(clampFretboardZoom(5)).toBe(3.0);
+    expect(clampFretboardZoom(1.5)).toBe(1.5);
+
+    const fit = computeFretboardCameraTarget({ width: 800, height: 240, focusX: 600, focusY: 120, zoom: 1.0 });
+    expect(fit.scale).toBe(1.0);
+    expect(fit.tx).toBe(0);
+    expect(fit.ty).toBe(0);
+
+    const zoomed = computeFretboardCameraTarget({ width: 800, height: 240, focusX: 700, focusY: 120, zoom: 2.0 });
+    expect(zoomed.scale).toBe(2.0);
+    expect(zoomed.tx).toBeGreaterThanOrEqual(-800);
+    expect(zoomed.tx).toBeLessThanOrEqual(0);
+    expect(zoomed.tx).toBeCloseTo(-800, 0);
+  });
+
+  it('evaluates pitch curves for bends, releases, and whammy dives', () => {
+    const bendAndRelease = [
+      { offset: 0, value: 0 },
+      { offset: 30, value: 4 },
+      { offset: 60, value: 0 },
+    ];
+    const mid = evaluatePitchCurve(bendAndRelease, 0.5);
+    expect(mid.semitones).toBeCloseTo(2, 2);
+    expect(mid.isReleasing).toBe(false);
+
+    const rel = evaluatePitchCurve(bendAndRelease, 0.8);
+    expect(rel.semitones).toBeLessThan(2);
+    expect(rel.isReleasing).toBe(true);
+
+    const dive = [
+      { offset: 0, value: 0 },
+      { offset: 30, value: -8 },
+      { offset: 60, value: 0 },
+    ];
+    expect(evaluatePitchCurve(dive, 0.5).semitones).toBeCloseTo(-4, 2);
+  });
+
+  it('formats minimal bend interval pill badges cleanly', () => {
+    expect(formatBendIntervalBadge(1, false)).toBe('½');
+    expect(formatBendIntervalBadge(2, false)).toBe('FULL');
+    expect(formatBendIntervalBadge(3, false)).toBe('1½');
+    expect(formatBendIntervalBadge(4, false)).toBe('2');
+    expect(formatBendIntervalBadge(2, true)).toBe('R');
   });
 });

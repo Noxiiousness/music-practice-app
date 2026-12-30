@@ -18,6 +18,11 @@ export const FINGER_COLORS: Record<Finger, string> = {
 
 export type NoteTechnique = 'NONE' | 'SLIDE' | 'HAMMER_ON' | 'PULL_OFF' | 'BEND';
 
+export interface PitchCurvePoint {
+  offset: number; // 0..60 relative to beat/note duration
+  value: number; // quarter-tones (2 = 1 semitone, 4 = full step)
+}
+
 export interface RawFretNote {
   stringNumber: number; // 1-based from lowest string (matches alphaTab)
   fret: number;
@@ -25,12 +30,14 @@ export interface RawFretNote {
   technique?: NoteTechnique;
   techniqueTargetFret?: number | null;
   bendSemitones?: number;
+  bendPoints?: PitchCurvePoint[];
 }
 
 export interface FretboardBeatInput {
   startTick: number;
   endTick: number;
   notes: RawFretNote[];
+  whammyPoints?: PitchCurvePoint[];
 }
 
 export interface SolvedFretNote {
@@ -40,6 +47,7 @@ export interface SolvedFretNote {
   technique: NoteTechnique;
   techniqueTargetFret: number | null;
   bendSemitones: number;
+  bendPoints?: PitchCurvePoint[];
 }
 
 export interface SolvedFretboardBeat {
@@ -47,6 +55,7 @@ export interface SolvedFretboardBeat {
   endTick: number;
   anchorFret: number;
   notes: SolvedFretNote[];
+  whammyPoints?: PitchCurvePoint[];
 }
 
 export interface FretboardTrackTimeline {
@@ -55,6 +64,7 @@ export interface FretboardTrackTimeline {
   tuningMidiPitches: number[];
   capo: number;
   maxFret: number;
+  isElectricGuitar: boolean;
   beats: SolvedFretboardBeat[];
 }
 

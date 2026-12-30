@@ -6,6 +6,7 @@ export type AccentPreset = 'cobalt' | 'emerald' | 'amber' | 'crimson' | 'violet'
 export type PianoSplitMode = 'BOTH' | 'LEFT_ONLY' | 'RIGHT_ONLY';
 export type PianoKeyCount = 25 | 49 | 61 | 88;
 export type ScrollingLayout = 'PAGE' | 'HORIZONTAL';
+export type PracticeLayoutMode = 'STANDARD' | 'HYBRID';
 export type PreferredInputSource = 'MICROPHONE' | 'USB_MIDI';
 export type HitWindowId = 'STRICT' | 'NORMAL' | 'RELAXED';
 
@@ -94,9 +95,11 @@ export interface AppSettings {
   pianoKeyCount: PianoKeyCount;
   pianoSplitMode: PianoSplitMode;
   scrollingLayout: ScrollingLayout;
+  practiceLayoutMode: PracticeLayoutMode;
   showScorePanel: boolean;
   showVisualizerPanel: boolean;
   isFretboardPerspective: boolean;
+  fretboardZoom: number;
   drumLookaheadBeats: number;
 
   // Audio & Input
@@ -149,9 +152,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pianoKeyCount: 61,
   pianoSplitMode: 'BOTH',
   scrollingLayout: 'PAGE',
+  practiceLayoutMode: 'STANDARD',
   showScorePanel: true,
   showVisualizerPanel: true,
   isFretboardPerspective: true,
+  fretboardZoom: 1.0,
   drumLookaheadBeats: 4,
 
   preferredInputSource: 'MICROPHONE',

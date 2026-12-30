@@ -76,6 +76,7 @@ function assignFingersForAnchor(notes: RawFretNote[], anchor: number): SolvedFre
       technique: note.technique ?? 'NONE',
       techniqueTargetFret: note.techniqueTargetFret ?? null,
       bendSemitones: note.bendSemitones ?? 0,
+      bendPoints: note.bendPoints,
     };
   });
 }
@@ -142,6 +143,7 @@ export function solveAutoFingering(beats: FretboardBeatInput[]): SolvedFretboard
       endTick: beat.endTick,
       anchorFret: anchor,
       notes: assignFingersForAnchor(beat.notes, anchor),
+      whammyPoints: beat.whammyPoints,
     };
   });
 }

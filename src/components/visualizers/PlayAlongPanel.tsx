@@ -14,6 +14,8 @@ interface PlayAlongPanelProps {
   isLandscape: boolean;
   isFocusMode: boolean;
   isFretboardPerspective: boolean;
+  fretboardZoom: number;
+  onFretboardZoomChange: (zoom: number) => void;
   showGhostHand: boolean;
   showFingerNumbers: boolean;
   colorCodeFingers: boolean;
@@ -35,6 +37,8 @@ export function PlayAlongPanel({
   isLandscape,
   isFocusMode,
   isFretboardPerspective,
+  fretboardZoom,
+  onFretboardZoomChange,
   showGhostHand,
   showFingerNumbers,
   colorCodeFingers,
@@ -81,6 +85,8 @@ export function PlayAlongPanel({
       currentTick={currentTick}
       isBassFallback={effectiveCategory === 'BASS'}
       isPerspective={isFretboardPerspective}
+      zoom={fretboardZoom}
+      onZoomChange={onFretboardZoomChange}
       showGhostHand={showGhostHand}
       showFingerNumbers={showFingerNumbers}
       colorCodeFingers={colorCodeFingers}

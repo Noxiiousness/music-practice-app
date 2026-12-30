@@ -6,6 +6,7 @@ import type {
   HitWindowId,
   InstrumentType,
   PianoKeyCount,
+  PracticeLayoutMode,
   PreferredInputSource,
   ScrollingLayout,
   StoredPracticeSession,
@@ -97,8 +98,25 @@ export function SettingsPage({
       {/* 2. Notation & Visuals */}
       <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h3 style={{ color: 'var(--primary)' }}>Notation & Visuals</h3>
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Practice View Layout</div>
+          <div className="chip-row">
+            {([
+              { id: 'STANDARD', label: 'Standard' },
+              { id: 'HYBRID', label: 'Hybrid (Neck + Tab)' },
+            ] as Array<{ id: PracticeLayoutMode; label: string }>).map((mode) => (
+              <button
+                key={mode.id}
+                className={`chip ${settings.practiceLayoutMode === mode.id ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ practiceLayoutMode: mode.id })}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+        </div>
         <ToggleRow label="Show Sheet Music" checked={settings.showSheetMusic} onToggle={() => onUpdateSettings({ showSheetMusic: !settings.showSheetMusic })} />
-        <ToggleRow label="Show Tablature" checked={settings.showTablature} onToggle={() => onUpdateSettings({ showTablature: !settings.showTablature })} />
+        <ToggleRow label="Show Easy Tab (Tablature)" checked={settings.showTablature} onToggle={() => onUpdateSettings({ showTablature: !settings.showTablature })} />
         <ToggleRow label="Show Ghost Hand (Guitar)" checked={settings.showGhostHand} onToggle={() => onUpdateSettings({ showGhostHand: !settings.showGhostHand })} />
         <ToggleRow label="Show Finger Numbers (1–4)" checked={settings.showFingerNumbers} onToggle={() => onUpdateSettings({ showFingerNumbers: !settings.showFingerNumbers })} />
         <ToggleRow label="Color-Code Fingers" checked={settings.colorCodeFingers} onToggle={() => onUpdateSettings({ colorCodeFingers: !settings.colorCodeFingers })} />

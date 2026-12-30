@@ -5,8 +5,11 @@ import { extractAllTrackTimelines } from '../music/playAlongExtractor';
 import type { TrackCategory, TrackPlayAlongTimeline } from '../music/playAlongModels';
 import type { ScrollingLayout, StoredScore } from '../storage/db';
 import { resolveAlphaTabAssetPaths } from '../utils/alphaTabPaths';
-
-export type NotationMode = 'SCORE_TAB' | 'SCORE_ONLY' | 'TAB_ONLY' | 'DRUMS';
+import {
+  getAlphaTabThemeResources,
+  type ResolvedTheme,
+  type StaveProfileKey,
+} from '../utils/practiceLayout';
 
 export interface AlphaTabTrackInfo {
   index: number;
@@ -33,8 +36,11 @@ export interface AlphaTabStageHandle {
 interface AlphaTabStageProps {
   score: StoredScore | null;
   activeTrackIndex: number;
-  notationMode: NotationMode;
+  staveProfile: StaveProfileKey;
   scrollingLayout: ScrollingLayout;
+  scale?: number;
+  isHybridFade?: boolean;
+  resolvedTheme: ResolvedTheme;
   playbackSpeed: number;
   backingTrackVolume: number;
   highContrastStaff: boolean;
@@ -56,12 +62,11 @@ interface AlphaTabStageProps {
   onError: (msg: string) => void;
 }
 
-function mapStaveProfile(mode: NotationMode): alphaTab.StaveProfile {
-  switch (mode) {
-    case 'SCORE_ONLY':
-    case 'DRUMS':
+function mapStaveProfile(profile: StaveProfileKey): alphaTab.StaveProfile {
+  switch (profile) {
+    case 'SCORE':
       return alphaTab.StaveProfile.Score;
-    case 'TAB_ONLY':
+    case 'TAB':
       return alphaTab.StaveProfile.Tab;
     case 'SCORE_TAB':
     default:
@@ -74,8 +79,11 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
     {
       score,
       activeTrackIndex,
-      notationMode,
+      staveProfile,
       scrollingLayout,
+      scale = 1.0,
+      isHybridFade = false,
+      resolvedTheme,
       playbackSpeed,
       backingTrackVolume,
       highContrastStaff,
@@ -154,6 +162,7 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
       if (!el || !scrollEl) return;
 
       const assetPaths = resolveAlphaTabAssetPaths(import.meta.env.BASE_URL);
+      const initialResources = getAlphaTabThemeResources(resolvedTheme, isHybridFade, highContrastStaff);
       const api = new alphaTab.AlphaTabApi(el, {
         core: {
           fontDirectory: assetPaths.fontDirectory,
@@ -165,10 +174,13 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
           enableCursor: true,
           enableUserInteraction: true,
           scrollElement: scrollEl,
+          scrollMode: alphaTab.ScrollMode.Continuous,
         },
         display: {
-          staveProfile: mapStaveProfile(notationMode),
+          staveProfile: mapStaveProfile(staveProfile),
           layoutMode: scrollingLayout === 'HORIZONTAL' ? alphaTab.LayoutMode.Horizontal : alphaTab.LayoutMode.Page,
+          scale,
+          resources: initialResources,
         },
       });
       apiRef.current = api;
@@ -275,12 +287,22 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
     useEffect(() => {
       const api = apiRef.current;
       if (!api) return;
-      api.settings.display.staveProfile = mapStaveProfile(notationMode);
+      const savedTick = api.tickPosition;
+      const resources = getAlphaTabThemeResources(resolvedTheme, isHybridFade, highContrastStaff);
+      api.settings.display.staveProfile = mapStaveProfile(staveProfile);
       api.settings.display.layoutMode =
         scrollingLayout === 'HORIZONTAL' ? alphaTab.LayoutMode.Horizontal : alphaTab.LayoutMode.Page;
+      api.settings.display.scale = scale;
+      api.settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
+      api.settings.fillFromJson({ display: { resources } });
       api.updateSettings();
-      if (api.score) api.render();
-    }, [notationMode, scrollingLayout]);
+      if (api.score) {
+        api.render();
+        if (savedTick > 0 && api.tickPosition === 0) {
+          api.tickPosition = savedTick;
+        }
+      }
+    }, [staveProfile, scrollingLayout, scale, isHybridFade, resolvedTheme, highContrastStaff]);
 
     useEffect(() => {
       const api = apiRef.current;
@@ -291,9 +313,12 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
 
     return (
       <div
-        className="alphatab-scroll"
+        className={`alphatab-scroll ${isHybridFade ? 'alphatab-scroll--hybrid' : ''}`}
         ref={scrollRef}
-        style={{ background: highContrastStaff ? '#FFFFFF' : '#F4F6FA', filter: highContrastStaff ? 'contrast(1.12)' : undefined }}
+        style={{
+          background: isHybridFade ? 'transparent' : (highContrastStaff ? '#FFFFFF' : '#F4F6FA'),
+          filter: !isHybridFade && highContrastStaff ? 'contrast(1.12)' : undefined,
+        }}
       >
         <div ref={containerRef} />
       </div>

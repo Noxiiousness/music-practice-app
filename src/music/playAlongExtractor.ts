@@ -11,6 +11,7 @@ import type {
   PianoHand,
   PianoNoteEvent,
   PianoTrackTimeline,
+  PitchCurvePoint,
   RawFretNote,
   TrackCategory,
   TrackPlayAlongTimeline,
@@ -100,8 +101,9 @@ function extractFretboardTimeline(
     ? rawTunings.map((m) => midiPitchLetter(m))
     : defaultTuningLabels(stringCount, category === 'BASS');
 
-  const beatMap = new Map<number, { endTick: number; notes: RawFretNote[] }>();
+  const beatMap = new Map<number, { endTick: number; notes: RawFretNote[]; whammyPoints?: PitchCurvePoint[] }>();
   let maxFret = 12;
+  let hasAnyWhammy = false;
 
   for (const staff of track.staves) {
     for (const bar of staff.bars) {
@@ -118,6 +120,14 @@ function extractFretboardTimeline(
             entry.endTick = endTick;
           }
 
+          if (beat.hasWhammyBar && beat.whammyBarPoints && beat.whammyBarPoints.length > 0) {
+            hasAnyWhammy = true;
+            entry.whammyPoints = beat.whammyBarPoints.map((pt) => ({
+              offset: pt.offset,
+              value: pt.value,
+            }));
+          }
+
           for (const note of beat.notes) {
             if (note.isDead || note.isTieDestination) continue;
             const fret = note.fret;
@@ -128,10 +138,18 @@ function extractFretboardTimeline(
             let technique: NoteTechnique = 'NONE';
             let techniqueTargetFret: number | null = null;
             let bendSemitones = 0;
+            let bendPoints: PitchCurvePoint[] | undefined;
 
             if (note.hasBend) {
               technique = 'BEND';
               bendSemitones = Math.max(0.5, (note.maxBendPoint?.value ?? 4) / 2);
+              bendPoints = note.bendPoints && note.bendPoints.length > 0
+                ? note.bendPoints.map((pt) => ({ offset: pt.offset, value: pt.value }))
+                : [
+                    { offset: 0, value: 0 },
+                    { offset: 30, value: Math.round(bendSemitones * 2) },
+                    { offset: 60, value: Math.round(bendSemitones * 2) },
+                  ];
             } else if (note.slideOutType !== alphaTab.model.SlideOutType.None || note.slideTarget != null) {
               technique = 'SLIDE';
               techniqueTargetFret = note.slideTarget?.fret ?? (
@@ -156,6 +174,7 @@ function extractFretboardTimeline(
               technique,
               techniqueTargetFret,
               bendSemitones,
+              bendPoints,
             });
           }
         }
@@ -170,7 +189,13 @@ function extractFretboardTimeline(
       startTick,
       endTick: val.endTick,
       notes: val.notes,
+      whammyPoints: val.whammyPoints,
     }));
+
+  const lowerName = (track.name || '').toLowerCase();
+  const program = track.playbackInfo.program;
+  const isAcoustic = /acoustic|nylon|classical/i.test(lowerName) || program === 24 || program === 25;
+  const isElectricGuitar = (category === 'GUITAR' && !isAcoustic) || hasAnyWhammy;
 
   const capo = Math.max(0, primaryStaff?.capo ?? 0);
   return {
@@ -179,6 +204,7 @@ function extractFretboardTimeline(
     tuningMidiPitches: rawTunings,
     capo,
     maxFret: Math.max(12, Math.min(24, maxFret)),
+    isElectricGuitar,
     beats: solveAutoFingering(inputs),
   };
 }

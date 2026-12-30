@@ -9,8 +9,13 @@ import {
   type Finger,
   type TrackCategory,
 } from '../music/playAlongModels';
-import type { AppSettings, PianoKeyCount, PianoSplitMode, ScrollingLayout } from '../storage/db';
-import type { NotationMode } from './AlphaTabStage';
+import type {
+  AppSettings,
+  PianoKeyCount,
+  PianoSplitMode,
+  PracticeLayoutMode,
+  ScrollingLayout,
+} from '../storage/db';
 
 interface PracticeControlsSheetProps {
   activeCategory: TrackCategory;
@@ -27,7 +32,6 @@ interface PracticeControlsSheetProps {
   abLoopAutoBump: boolean;
   countInEnabled: boolean;
   countInClickEnabled: boolean;
-  notationMode: NotationMode;
   playbackSpeed: number;
   baseBpm: number;
   settings: AppSettings;
@@ -42,18 +46,10 @@ interface PracticeControlsSheetProps {
   onToggleCountIn: () => void;
   onToggleCountInClick: () => void;
   onSetSpeed: (speed: number) => void;
-  onSelectNotation: (mode: NotationMode) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onToggleDrumLane: (lane: DrumLane) => void;
   onClose: () => void;
 }
-
-const NOTATION_MODES: Array<{ id: NotationMode; label: string }> = [
-  { id: 'SCORE_TAB', label: 'Score + Tab' },
-  { id: 'SCORE_ONLY', label: 'Score' },
-  { id: 'TAB_ONLY', label: 'Tab' },
-  { id: 'DRUMS', label: 'Drums' },
-];
 
 export function PracticeControlsSheet({
   activeCategory,
@@ -70,7 +66,6 @@ export function PracticeControlsSheet({
   abLoopAutoBump,
   countInEnabled,
   countInClickEnabled,
-  notationMode,
   playbackSpeed,
   baseBpm,
   settings,
@@ -85,7 +80,6 @@ export function PracticeControlsSheet({
   onToggleCountIn,
   onToggleCountInClick,
   onSetSpeed,
-  onSelectNotation,
   onUpdateSettings,
   onToggleDrumLane,
   onClose,
@@ -246,28 +240,58 @@ export function PracticeControlsSheet({
         {/* Notation & Layout */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--outline-variant)' }}>
           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Notation & Layout</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Practice View</div>
           <div className="chip-row">
-            {NOTATION_MODES.map((m) => (
+            {([
+              { id: 'STANDARD', label: 'Standard' },
+              { id: 'HYBRID', label: 'Hybrid (Neck + Tab)' },
+            ] as Array<{ id: PracticeLayoutMode; label: string }>).map((view) => (
               <button
-                key={m.id}
-                className={`chip ${notationMode === m.id ? 'active' : ''}`}
-                onClick={() => onSelectNotation(m.id)}
+                key={view.id}
+                className={`chip ${settings.practiceLayoutMode === view.id ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ practiceLayoutMode: view.id })}
               >
-                {m.label}
+                {view.label}
               </button>
             ))}
           </div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Staves</div>
           <div className="chip-row">
-            {(['PAGE', 'HORIZONTAL'] as ScrollingLayout[]).map((layout) => (
-              <button
-                key={layout}
-                className={`chip ${settings.scrollingLayout === layout ? 'active' : ''}`}
-                onClick={() => onUpdateSettings({ scrollingLayout: layout })}
-              >
-                {layout === 'PAGE' ? 'Page Flow' : 'Horizontal Scroll'}
-              </button>
-            ))}
+            <button
+              className={`chip ${settings.showSheetMusic ? 'active' : ''}`}
+              onClick={() => onUpdateSettings({ showSheetMusic: !settings.showSheetMusic })}
+            >
+              Show Sheet Music
+            </button>
+            <button
+              className={`chip ${settings.showTablature ? 'active' : ''}`}
+              onClick={() => onUpdateSettings({ showTablature: !settings.showTablature })}
+            >
+              Show Easy Tab
+            </button>
           </div>
+          {!settings.showSheetMusic && !settings.showTablature ? (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Both off — Visualizer Focus mode active.
+            </div>
+          ) : settings.practiceLayoutMode === 'HYBRID' ? (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Horizontal fading tab strip aligned above the angled neck.
+            </div>
+          ) : null}
+          {settings.practiceLayoutMode === 'STANDARD' && (
+            <div className="chip-row">
+              {(['PAGE', 'HORIZONTAL'] as ScrollingLayout[]).map((layout) => (
+                <button
+                  key={layout}
+                  className={`chip ${settings.scrollingLayout === layout ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ scrollingLayout: layout })}
+                >
+                  {layout === 'PAGE' ? 'Page Flow' : 'Horizontal Scroll'}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Instrument-Specific Visualizer Controls */}
