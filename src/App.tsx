@@ -48,10 +48,12 @@ import {
   putScores,
   putSessions,
   saveSettings,
+  SCORE_METADATA_VERSION,
   type AchievementRecord,
   type AppSettings,
   type ChallengeRecord,
   type DrillItemStatRecord,
+  type InstrumentType,
   type StoredPracticeSession,
   type StoredScore,
   type TestCheckpointRecord,
@@ -60,6 +62,7 @@ import {
   formatScanSummary,
   importBatchFiles,
   pickWatchedFolder,
+  reindexLibraryScores,
   scanWatchedFolder,
 } from './storage/folderImport';
 import {
@@ -180,7 +183,14 @@ export function App() {
       ]);
 
       setProfilesRegistry(loadedRegistry);
-      setScores(loadedScores);
+      let effectiveScores = loadedScores;
+      const migration = reindexLibraryScores(loadedScores, true);
+      if (migration.updatedScores.length > 0) {
+        await putScores(migration.updatedScores);
+        const byId = new Map(migration.updatedScores.map((s) => [s.id, s]));
+        effectiveScores = loadedScores.map((s) => byId.get(s.id) ?? s);
+      }
+      setScores(effectiveScores);
       setAllSessions(loadedSessions);
       setWatchedFolderHandle(loadedFolderHandle);
 
@@ -231,7 +241,7 @@ export function App() {
         await loadAllProfileBlitzBest(loadedRegistry.profiles, currentId, effectiveChallenges)
       );
 
-      if (loadedScores.length > 0) setActiveScore(loadedScores[0]);
+      if (effectiveScores.length > 0) setActiveScore(effectiveScores[0]);
       snapshotPersistReadyRef.current = true;
       setSettingsReady(true);
       if (!loadedSettings.hasCompletedOnboarding) {
@@ -806,6 +816,44 @@ export function App() {
     return await applyScanResult(res);
   }
 
+  async function handleRescanLibraryTracks(): Promise<string> {
+    const res = reindexLibraryScores(scores, false);
+    if (res.updatedScores.length > 0) {
+      await putScores(res.updatedScores);
+      const byId = new Map(res.updatedScores.map((s) => [s.id, s]));
+      setScores((prev) => prev.map((s) => byId.get(s.id) ?? s));
+      setActiveScore((prev) => (prev ? byId.get(prev.id) ?? prev : prev));
+      return `Rescanned ${res.scannedCount} ${res.scannedCount === 1 ? 'song' : 'songs'} • updated ${res.updatedCount} with full track tags`;
+    }
+    return `Rescanned ${res.scannedCount} ${res.scannedCount === 1 ? 'song' : 'songs'} • all track tags up to date`;
+  }
+
+  async function handleSyncScoreMetadata(
+    scoreId: string,
+    instruments: InstrumentType[],
+    trackCount: number
+  ): Promise<void> {
+    const target = scores.find((s) => s.id === scoreId);
+    if (!target || instruments.length === 0) return;
+    const prevSet = new Set(target.instruments);
+    const same =
+      instruments.length === target.instruments.length &&
+      instruments.every((i) => prevSet.has(i)) &&
+      target.trackCount === trackCount &&
+      (target.metadataVersion ?? 0) >= SCORE_METADATA_VERSION;
+    if (same) return;
+    const updated: StoredScore = {
+      ...target,
+      instrument: instruments[0] ?? target.instrument,
+      instruments,
+      trackCount: Math.max(1, trackCount),
+      metadataVersion: SCORE_METADATA_VERSION,
+    };
+    await putScore(updated);
+    setScores((prev) => prev.map((s) => (s.id === scoreId ? updated : s)));
+    setActiveScore((prev) => (prev?.id === scoreId ? updated : prev));
+  }
+
   async function handlePromptInstall() {
     if (!deferredInstallPrompt) return;
     await deferredInstallPrompt.prompt();
@@ -867,6 +915,7 @@ export function App() {
             }}
             onBatchImportFiles={handleBatchImportFiles}
             onScanFolder={handleScanWatchedFolder}
+            onRescanTracks={handleRescanLibraryTracks}
             onToggleFavorite={async (score) => {
               await putScore({ ...score, isFavorite: !score.isFavorite });
               setScores(await getAllScores());
@@ -901,6 +950,7 @@ export function App() {
             onOpenLibrary={() => setTab('library')}
             onOpenHelp={() => setGuideScreen('practice')}
             onSocialShare={handleSocialShare}
+            onSyncScoreMetadata={(id, insts, tc) => void handleSyncScoreMetadata(id, insts, tc)}
             onLogSession={handleLogSession}
           />
         )}

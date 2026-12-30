@@ -93,6 +93,7 @@ interface PracticePageProps {
   onOpenLibrary: () => void;
   onOpenHelp: () => void;
   onSocialShare?: () => void;
+  onSyncScoreMetadata?: (scoreId: string, instruments: InstrumentType[], trackCount: number) => void;
   onLogSession: (durationSeconds: number, bpm: number, extras?: SessionLogExtras) => Promise<void>;
 }
 
@@ -108,6 +109,7 @@ export function PracticePage({
   onOpenLibrary,
   onOpenHelp,
   onSocialShare,
+  onSyncScoreMetadata,
   onLogSession,
 }: PracticePageProps) {
   const stageRef = useRef<AlphaTabStageHandle | null>(null);
@@ -701,6 +703,18 @@ export function PracticePage({
           setTimelines(info.timelines);
           setActiveTrackIndex(0);
           setErrorMsg(null);
+          if (score && info.tracks.length > 0) {
+            const seen = new Set<InstrumentType>();
+            const discovered: InstrumentType[] = [];
+            for (const t of info.tracks) {
+              const inst: InstrumentType = t.category === 'OTHER' ? 'GUITAR' : t.category;
+              if (!seen.has(inst)) {
+                seen.add(inst);
+                discovered.push(inst);
+              }
+            }
+            onSyncScoreMetadata?.(score.id, discovered, info.tracks.length);
+          }
           playbackClockRef.current.setTempo(playbackSpeed, info.bpm, performance.now());
           playbackClockRef.current.snapTo(0, 0, performance.now());
           lastDisplaySecRef.current = 0;

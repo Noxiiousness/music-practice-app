@@ -3,6 +3,7 @@ import {
   BASS_4_NECK_DIMENSIONS,
   BASS_5_NECK_DIMENSIONS,
   BRIDGE_Z,
+  computeCapoBarZ,
   computeFretSlotCenterZ,
   computeGhostHandPalmGeometry,
   computeGhostKnucklePoint,
@@ -11,6 +12,7 @@ import {
   computeNeckNoteVisualState,
   computeNeckWidthAtZ,
   computeNextNoteGuideArc,
+  computeNotePhysicalZ,
   computePitchStopZ,
   computeRuleOf18FretZ,
   computeStringRayX,
@@ -335,5 +337,41 @@ describe('threeNeckMath', () => {
     const lToTreble = { x: lTreble.x - lMid.x, y: lTreble.y - lMid.y };
     const lPalmVec = { x: lPalm.palmCenter.x - lMid.x, y: lPalm.palmCenter.y - lMid.y };
     expect(lPalmVec.x * lToTreble.x + lPalmVec.y * lToTreble.y).toBeGreaterThan(0);
+  });
+
+  it('positions procedural 3D capo behind target fret and shifts notes & guide arcs cleanly above it', () => {
+    const zFret1 = computeRuleOf18FretZ(1);
+    const zFret2 = computeRuleOf18FretZ(2);
+    const zCapo2 = computeCapoBarZ(2);
+    expect(zCapo2).toBeGreaterThan(zFret1);
+    expect(zCapo2).toBeLessThan(zFret2);
+
+    // Without capo, tab fret 0 sits at nut (0) and fret 2 sits at slot 2
+    expect(computeNotePhysicalZ(0, 0)).toBe(0);
+    expect(computeNotePhysicalZ(2, 0)).toBeCloseTo(computePitchStopZ(2), 5);
+
+    // With capo 2, open tab fret 0 sits strictly ahead of capo bar & fret 2 maps to physical fret 4
+    expect(computeNotePhysicalZ(0, 2)).toBeGreaterThan(zFret2);
+    expect(computeNotePhysicalZ(2, 2)).toBeCloseTo(computePitchStopZ(4), 5);
+
+    // Fretless ignores capo completely
+    expect(computeNotePhysicalZ(0, 2, SCALE_LENGTH, true)).toBe(0);
+    expect(computeNotePhysicalZ(2, 2, SCALE_LENGTH, true)).toBeCloseTo(computeRuleOf18FretZ(2), 5);
+
+    // Guide arc with capo=2 keeps both endpoints strictly ahead of the capo bar
+    const lookahead = computeNeckLookaheadTicks(120, 1.5, 960);
+    const arc = computeNextNoteGuideArc(
+      [{ stringNumber: 1, fret: 0, finger: 0 }],
+      [{ stringNumber: 3, fret: 2, finger: 2 }],
+      6,
+      1000,
+      500,
+      lookahead,
+      undefined,
+      false,
+      2
+    )!;
+    expect(arc.start.z).toBeGreaterThan(zCapo2);
+    expect(arc.end.z).toBeCloseTo(computePitchStopZ(4), 5);
   });
 });

@@ -119,6 +119,55 @@ export function computePitchStopZ(
 }
 
 /**
+ * Computes the Z position for a clamp-style 3D capo bar sitting just behind
+ * the target `capoFret` wire.
+ */
+export function computeCapoBarZ(
+  capoFret: number,
+  scaleLength: number = SCALE_LENGTH
+): number {
+  const safeCapo = Math.max(1, Math.round(capoFret));
+  const zFret = computeRuleOf18FretZ(safeCapo, scaleLength);
+  const zPrev = computeRuleOf18FretZ(safeCapo - 1, scaleLength);
+  return zFret - (zFret - zPrev) * 0.24;
+}
+
+/**
+ * Converts a tab-relative fret number into a physical fretboard fret when a capo is mounted.
+ */
+export function resolvePhysicalFret(
+  tabFret: number,
+  capo: number,
+  maxFrets: number = MAX_NECK_FRETS
+): number {
+  const safeCapo = Math.max(0, Math.round(capo));
+  return Math.min(maxFrets, Math.max(0, tabFret + safeCapo));
+}
+
+/**
+ * Resolves the 3D Z coordinate of a note taking any active capo into account:
+ * - Fretless instruments ignore capo.
+ * - Tab fret `0` with capo > 0 sits just ahead of the capo fret wire so it never clips into the bar.
+ * - Tab fret > 0 shifts to physical fret `capo + tabFret`.
+ */
+export function computeNotePhysicalZ(
+  tabFret: number,
+  capo: number,
+  scaleLength: number = SCALE_LENGTH,
+  isFretless: boolean = false,
+  maxFrets: number = MAX_NECK_FRETS
+): number {
+  const safeCapo = !isFretless ? Math.max(0, Math.round(capo)) : 0;
+  if (safeCapo <= 0) {
+    return computePitchStopZ(tabFret, scaleLength, isFretless);
+  }
+  if (tabFret <= 0) {
+    return computeRuleOf18FretZ(safeCapo, scaleLength) + 0.10;
+  }
+  return computePitchStopZ(Math.min(maxFrets, safeCapo + tabFret), scaleLength, false);
+}
+
+/**
  * Linear trapezoidal fretboard width tapering from nutWidth at fret 0
  * to endWidth at maxFrets.
  */
@@ -436,7 +485,8 @@ export function computeNextNoteGuideArc(
   displayTick: number,
   lookaheadTicks: number,
   dims: NeckDimensions = GUITAR_NECK_DIMENSIONS,
-  isFretless: boolean = false
+  isFretless: boolean = false,
+  capo: number = 0
 ): NextNoteGuideArc | null {
   if (
     activeNotes.length === 0 ||
@@ -468,7 +518,7 @@ export function computeNextNoteGuideArc(
     let sumZ = 0;
     for (const n of notes) {
       const sIdx = Math.max(0, Math.min(safeCount - 1, safeCount - n.stringNumber));
-      const z = computePitchStopZ(n.fret, dims.scaleLength, isFretless);
+      const z = computeNotePhysicalZ(n.fret, capo, dims.scaleLength, isFretless, dims.maxFrets);
       const x = computeTaperedStringX(sIdx, safeCount, z, dims);
       sumX += x;
       sumZ += z;

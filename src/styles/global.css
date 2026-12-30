@@ -2031,3 +2031,78 @@ select {
 .drum-pad-btn:active {
   transform: scale(0.96);
 }
+
+/* Collapsible Library Filter Row */
+.library-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.library-filter-btn.active {
+  border-color: var(--primary);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.library-filter-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.library-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.library-filter-clear:hover {
+  color: var(--text);
+  border-color: var(--primary);
+}
+
+.library-filter-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-top: -10px;
+  transition: grid-template-rows 180ms ease, opacity 160ms ease, margin-top 180ms ease;
+}
+
+.library-filter-drawer--open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: 0;
+}
+
+.library-filter-drawer-inner {
+  overflow: hidden;
+}

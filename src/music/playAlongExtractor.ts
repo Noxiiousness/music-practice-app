@@ -1,4 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
+import type { InstrumentType } from '../storage/db';
 import { solveAutoFingering } from './autoFingeringSolver';
 import type {
   DrumHitEvent,
@@ -70,8 +71,9 @@ export function isUkuleleTuning(tuningMidiPitches: ReadonlyArray<number>): boole
 }
 
 /**
- * Detects 4-, 5-, or 6-string bass tunings (e.g. E1–A1–D2–G2 or B0–E1–A1–D2–G2)
- * without colliding with standard guitar or ukulele ranges.
+ * Detects 4-, 5-, or 6-string bass tunings (e.g. E1–A1–D2–G2, B0–E1–A1–D2–G2,
+ * or written-octave 4-string GP bass tabs E2–A2–D3–G3) without colliding with
+ * standard guitar, ukulele (>= 50), or violin (G3–E5 = 55–76) ranges.
  */
 export function isBassTuning(tuningMidiPitches: ReadonlyArray<number>): boolean {
   if (tuningMidiPitches.length < 4 || tuningMidiPitches.length > 6) return false;
@@ -82,7 +84,67 @@ export function isBassTuning(tuningMidiPitches: ReadonlyArray<number>): boolean 
     if (m < minPitch) minPitch = m;
     if (m > maxPitch) maxPitch = m;
   }
-  return minPitch <= 36 && maxPitch <= 55;
+  if (minPitch <= 36 && maxPitch <= 55) return true;
+  // Written-octave 4-string bass tabs (e.g. E2-A2-D3-G3 [40,45,50,55] or Drop D [38,45,50,55])
+  if (tuningMidiPitches.length === 4 && minPitch >= 36 && minPitch <= 42 && maxPitch <= 57) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Extracts effective sounding tuning pitches for an alphaTab track,
+ * checking all staves and applying negative transpositionPitch (e.g. -12 on octave-transposed bass tabs).
+ */
+export function extractTrackEffectiveTuning(track: alphaTab.model.Track): number[] {
+  const staffWithTuning = track.staves.find(
+    (s) => s.tuning && s.tuning.length > 0
+  );
+  if (!staffWithTuning?.tuning) return [];
+  const raw = Array.from(staffWithTuning.tuning);
+  const trans = typeof staffWithTuning.transpositionPitch === 'number'
+    ? staffWithTuning.transpositionPitch
+    : 0;
+  if (trans < 0) {
+    return raw.map((p) => p + trans);
+  }
+  return raw;
+}
+
+/**
+ * Single source of truth classifying an alphaTab track into our normalized TrackCategory.
+ * Checks name, shortName, percussion flags/channel, MIDI program, tablature flag, and effective tuning.
+ */
+export function classifyAlphaTabTrack(track: alphaTab.model.Track): TrackCategory {
+  const hasPercussionStaff = track.staves.some((s) => s.isPercussion);
+  const hasTablature = track.staves.some((s) => s.showTablature);
+  const tuning = extractTrackEffectiveTuning(track);
+  const label = [track.name || '', track.shortName || ''].filter(Boolean).join(' ');
+  return classifyTrackCategory(
+    label,
+    Boolean(track.isPercussion || hasPercussionStaff),
+    track.playbackInfo?.primaryChannel ?? 0,
+    track.playbackInfo?.program ?? -1,
+    hasTablature,
+    tuning
+  );
+}
+
+/**
+ * Scans every track in an alphaTab score and returns deduplicated normalized InstrumentType tags.
+ */
+export function extractScoreInstruments(score: alphaTab.model.Score): InstrumentType[] {
+  const seen = new Set<InstrumentType>();
+  const out: InstrumentType[] = [];
+  for (const track of score.tracks) {
+    const cat = classifyAlphaTabTrack(track);
+    const inst: InstrumentType = cat === 'OTHER' ? 'GUITAR' : cat;
+    if (!seen.has(inst)) {
+      seen.add(inst);
+      out.push(inst);
+    }
+  }
+  return out;
 }
 
 /**
@@ -316,7 +378,7 @@ function extractFretboardTimeline(
     ? false
     : (category === 'GUITAR' && !isAcoustic) || hasAnyWhammy;
 
-  const capo = Math.max(0, primaryStaff?.capo ?? 0);
+  const capo = Math.max(0, track.staves.find((s) => (s.capo ?? 0) > 0)?.capo ?? 0);
   return {
     stringCount,
     tuningLabels,
@@ -450,17 +512,7 @@ export function extractAllTrackTimelines(
   const result: Record<number, TrackPlayAlongTimeline> = {};
 
   for (const track of score.tracks) {
-    const hasPercussionStaff = track.staves.some((s) => s.isPercussion);
-    const hasTablature = track.staves.some((s) => s.showTablature);
-    const primaryTuning = track.staves[0]?.tuning ? Array.from(track.staves[0].tuning) : [];
-    const category = classifyTrackCategory(
-      track.name || '',
-      track.isPercussion || hasPercussionStaff,
-      track.playbackInfo.primaryChannel,
-      track.playbackInfo.program,
-      hasTablature,
-      primaryTuning
-    );
+    const category = classifyAlphaTabTrack(track);
 
     if (category === 'GUITAR' || category === 'BASS' || category === 'UKULELE' || category === 'VIOLIN' || category === 'MANDOLIN') {
       result[track.index] = {

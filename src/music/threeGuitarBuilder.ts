@@ -10,6 +10,8 @@ import {
   BASS_4_NECK_DIMENSIONS,
   BASS_5_NECK_DIMENSIONS,
   BRIDGE_Z,
+  computeCapoBarZ,
+  computeNeckWidthAtZ,
   computeRuleOf18FretZ,
   computeStringRayX,
   MAX_NECK_FRETS,
@@ -1557,6 +1559,119 @@ export function buildGuitarHardware(
   return {
     group: built.group,
     pegPositions: built.pegPositions,
+    dispose: () => {
+      for (const item of disposables) {
+        item.dispose();
+      }
+      disposables.length = 0;
+    },
+  };
+}
+
+export interface BuiltCapoMesh {
+  group: THREE.Group;
+  dispose: () => void;
+}
+
+/**
+ * Builds a sleek procedural clamp-style 3D capo sitting just behind `capoFret`.
+ * - Matte dark-charcoal rubber pad spans cleanly across all strings just above string tops.
+ * - Brushed silver / theme-tinted anodized aluminum spine + bass-side clamp arm wrap cleanly
+ *   outside the fretboard edge with zero wood clipping.
+ */
+export function buildCapoMesh(
+  capoFret: number,
+  dims: NeckDimensions,
+  accentPreset?: InstrumentThemeId
+): BuiltCapoMesh {
+  const disposables: Array<{ dispose: () => void }> = [];
+  const theme = INSTRUMENT_THEMES[normalizeAccentPreset(accentPreset)];
+  const safeCapo = Math.max(1, Math.min(dims.maxFrets - 1, Math.round(capoFret)));
+  const zCapo = computeCapoBarZ(safeCapo, dims.scaleLength);
+  const neckW = computeNeckWidthAtZ(zCapo, dims.maxFrets, dims);
+
+  const group = new THREE.Group();
+  group.position.set(0, 0, zCapo);
+
+  const rubberMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1e25,
+    roughness: 0.88,
+    metalness: 0.05,
+  });
+  const aluminumMat = new THREE.MeshStandardMaterial({
+    color: 0xd0d7e2,
+    roughness: 0.26,
+    metalness: 0.86,
+  });
+  const anodizedMat = new THREE.MeshStandardMaterial({
+    color: theme.rosetteAccentHex,
+    roughness: 0.34,
+    metalness: 0.65,
+  });
+  disposables.push(rubberMat, aluminumMat, anodizedMat);
+
+  // 1. Matte dark rubber fret bar flush just above string tops (strings sit at y ≈ 0.072..0.09)
+  const barLen = neckW + 0.16;
+  const rubberGeom = new THREE.CylinderGeometry(0.036, 0.036, barLen, 12);
+  rubberGeom.rotateZ(Math.PI / 2);
+  const rubberMesh = new THREE.Mesh(rubberGeom, rubberMat);
+  rubberMesh.position.set(0, 0.122, 0);
+  group.add(rubberMesh);
+  disposables.push(rubberGeom);
+
+  // 2. Slim brushed-aluminum spine resting directly above the rubber pad
+  const spineGeom = new THREE.BoxGeometry(barLen + 0.04, 0.055, 0.11);
+  const spineMesh = new THREE.Mesh(spineGeom, aluminumMat);
+  spineMesh.position.set(0, 0.165, 0);
+  group.add(spineMesh);
+  disposables.push(spineGeom);
+
+  // Theme-matched anodized accent inlay strip along top of the capo spine
+  const trimGeom = new THREE.BoxGeometry(barLen - 0.14, 0.016, 0.044);
+  const trimMesh = new THREE.Mesh(trimGeom, anodizedMat);
+  trimMesh.position.set(0, 0.197, 0);
+  group.add(trimMesh);
+  disposables.push(trimGeom);
+
+  // 3. Treble-side (+X) neat end-cap clasp
+  const endCapGeom = new THREE.BoxGeometry(0.06, 0.12, 0.12);
+  const endCapMesh = new THREE.Mesh(endCapGeom, aluminumMat);
+  endCapMesh.position.set(neckW * 0.5 + 0.1, 0.132, 0);
+  group.add(endCapMesh);
+  disposables.push(endCapGeom);
+
+  // 4. Bass-side (-X) C-clamp arm wrapping outside the neck edge (no fretboard clipping)
+  const clampX = -neckW * 0.5 - 0.115;
+  const sideArmGeom = new THREE.BoxGeometry(0.065, 0.44, 0.12);
+  const sideArm = new THREE.Mesh(sideArmGeom, aluminumMat);
+  sideArm.position.set(clampX, -0.04, 0);
+  group.add(sideArm);
+  disposables.push(sideArmGeom);
+
+  // Lower jaw pad curving cleanly underneath the neck back
+  const jawGeom = new THREE.BoxGeometry(neckW * 0.52, 0.05, 0.11);
+  const jaw = new THREE.Mesh(jawGeom, rubberMat);
+  jaw.position.set(-neckW * 0.27, -0.26, 0);
+  group.add(jaw);
+  disposables.push(jawGeom);
+
+  // Hinge barrel + angled tension lever extending slightly outward on the bass side
+  const hingeGeom = new THREE.CylinderGeometry(0.048, 0.048, 0.14, 12);
+  hingeGeom.rotateX(Math.PI / 2);
+  const hinge = new THREE.Mesh(hingeGeom, anodizedMat);
+  hinge.position.set(clampX - 0.02, -0.19, 0);
+  group.add(hinge);
+  disposables.push(hingeGeom);
+
+  const leverGeom = new THREE.BoxGeometry(0.32, 0.044, 0.075);
+  const lever = new THREE.Mesh(leverGeom, aluminumMat);
+  lever.position.set(clampX - 0.15, -0.24, 0);
+  lever.rotation.z = THREE.MathUtils.degToRad(18);
+  group.add(lever);
+  disposables.push(leverGeom);
+
+  return {
+    group,
     dispose: () => {
       for (const item of disposables) {
         item.dispose();

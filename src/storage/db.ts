@@ -24,6 +24,8 @@ export type GuitarStyle = 'ELECTRIC' | 'ACOUSTIC';
 export type PreferredInputSource = 'MICROPHONE' | 'USB_MIDI';
 export type HitWindowId = 'STRICT' | 'NORMAL' | 'RELAXED';
 
+export const SCORE_METADATA_VERSION = 2;
+
 export interface StoredScore {
   id: string;
   title: string;
@@ -41,6 +43,7 @@ export interface StoredScore {
   sourceFileName?: string | null;
   sourceFileSize?: number | null;
   sourceFileLastModified?: number | null;
+  metadataVersion?: number;
 }
 
 export interface StoredPracticeSession {
@@ -430,6 +433,7 @@ export function normalizeStoredScore(raw: Partial<StoredScore> & { id: string })
     sourceFileName: typeof raw.sourceFileName === 'string' ? raw.sourceFileName : null,
     sourceFileSize: typeof raw.sourceFileSize === 'number' ? raw.sourceFileSize : null,
     sourceFileLastModified: typeof raw.sourceFileLastModified === 'number' ? raw.sourceFileLastModified : null,
+    metadataVersion: typeof raw.metadataVersion === 'number' ? raw.metadataVersion : undefined,
   };
 }
 

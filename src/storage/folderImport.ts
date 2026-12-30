@@ -1,6 +1,11 @@
 import * as alphaTab from '@coderline/alphatab';
-import { isBassTuning, isUkuleleTuning, isViolinTuning } from '../music/playAlongExtractor';
-import { saveWatchedFolderHandle, type InstrumentType, type StoredScore } from './db';
+import { extractScoreInstruments } from '../music/playAlongExtractor';
+import {
+  saveWatchedFolderHandle,
+  SCORE_METADATA_VERSION,
+  type InstrumentType,
+  type StoredScore,
+} from './db';
 
 export const SUPPORTED_TAB_ACCEPT = '.gp,.gp3,.gp4,.gp5,.gp6,.gp7,.gp8,.gpx,.musicxml,.mxl,.mid,.midi';
 const SUPPORTED_TAB_REGEX = /\.(gp|gp3|gp4|gp5|gp6|gp7|gp8|gpx|musicxml|mxl|xml|mid|midi)$/i;
@@ -33,35 +38,140 @@ export function isDirectoryPickerSupported(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
-function inferInstrument(
-  name: string,
-  isPercussion: boolean,
-  tuningMidiPitches: number[] = [],
-  midiProgram: number = -1
-): InstrumentType {
-  if (isPercussion || /drum|kit|perc/i.test(name)) return 'DRUMS';
-  if (/bass/i.test(name) || (midiProgram >= 32 && midiProgram <= 39) || isBassTuning(tuningMidiPitches)) {
-    return 'BASS';
-  }
-  if (/\buke\b|ukulele/i.test(name) || isUkuleleTuning(tuningMidiPitches)) return 'UKULELE';
-  if (/mandolin/i.test(name)) return 'MANDOLIN';
-  if (/violin|fiddle/i.test(name) || midiProgram === 40 || isViolinTuning(tuningMidiPitches)) return 'VIOLIN';
-  if (
-    /harmonica|blues\s*harp|mouth\s*organ/i.test(name) ||
-    (/\bharp\b/i.test(name) && midiProgram !== 46 && !/orchestral|concert|celtic/i.test(name)) ||
-    midiProgram === 22
-  ) {
-    return 'HARMONICA';
-  }
-  if (/vocal|voice|melody|sing/i.test(name) || (midiProgram >= 52 && midiProgram <= 54)) return 'VOCALS';
-  if (/piano|key|synth|organ|rhodes|clav|grand/i.test(name) || (midiProgram >= 0 && midiProgram <= 7)) {
-    return 'PIANO';
-  }
-  return 'GUITAR';
-}
-
 function stripExt(name: string): string {
   return name.replace(SUPPORTED_TAB_REGEX, '').trim().toLowerCase();
+}
+
+function normalizeInstrumentTagList(score: StoredScore): string[] {
+  const tags = new Set<string>();
+  if (score.instrument) tags.add(score.instrument.trim().toLowerCase());
+  if (Array.isArray(score.instruments)) {
+    for (const inst of score.instruments) {
+      if (inst) tags.add(String(inst).trim().toLowerCase());
+    }
+  }
+  return Array.from(tags);
+}
+
+export type LibraryFilter = 'ALL' | 'FAVORITES' | InstrumentType;
+
+const CANONICAL_LIBRARY_INSTRUMENTS: InstrumentType[] = [
+  'GUITAR',
+  'BASS',
+  'UKULELE',
+  'VIOLIN',
+  'MANDOLIN',
+  'HARMONICA',
+  'VOCALS',
+  'PIANO',
+  'DRUMS',
+];
+
+/**
+ * Returns only Library filter chips backed by at least 1 song in the local library.
+ * Always keeps 'ALL' visible.
+ */
+export function getAvailableLibraryFilters(scores: StoredScore[]): LibraryFilter[] {
+  const out: LibraryFilter[] = ['ALL'];
+  if (scores.some((s) => s.isFavorite)) {
+    out.push('FAVORITES');
+  }
+  for (const inst of CANONICAL_LIBRARY_INSTRUMENTS) {
+    if (scores.some((s) => matchesLibraryFilter(s, inst, ''))) {
+      out.push(inst);
+    }
+  }
+  return out;
+}
+
+/**
+ * Case-insensitive Library filter matching across all track instruments stored on a score.
+ */
+export function matchesLibraryFilter(
+  score: StoredScore,
+  filter: LibraryFilter,
+  query: string
+): boolean {
+  if (filter === 'FAVORITES' && !score.isFavorite) return false;
+  if (filter !== 'ALL' && filter !== 'FAVORITES') {
+    const normalized = normalizeInstrumentTagList(score);
+    if (!normalized.includes(filter.toLowerCase())) return false;
+  }
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return score.title.toLowerCase().includes(q) || score.artist.toLowerCase().includes(q);
+}
+
+function sameInstrumentList(a: ReadonlyArray<InstrumentType>, b: ReadonlyArray<InstrumentType>): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((x) => setA.has(x));
+}
+
+/**
+ * Re-parses a stored score's binary bytes with alphaTab to refresh full track instrument tags.
+ */
+export function reindexStoredScoreMetadata(
+  score: StoredScore
+): { updated: StoredScore; changed: boolean } {
+  if (!score.fileBytes || score.fileBytes.byteLength === 0) {
+    return { updated: score, changed: false };
+  }
+  try {
+    const parsed = alphaTab.importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(score.fileBytes));
+    const instruments = extractScoreInstruments(parsed);
+    const nextInstruments: InstrumentType[] =
+      instruments.length > 0 ? instruments : score.instruments.length > 0 ? score.instruments : [score.instrument];
+    const nextPrimary: InstrumentType = nextInstruments[0] ?? score.instrument;
+    const nextTrackCount = Math.max(1, parsed.tracks.length);
+
+    const changed =
+      !sameInstrumentList(score.instruments, nextInstruments) ||
+      score.instrument !== nextPrimary ||
+      score.trackCount !== nextTrackCount ||
+      (score.metadataVersion ?? 0) < SCORE_METADATA_VERSION;
+
+    if (!changed) return { updated: score, changed: false };
+
+    return {
+      updated: {
+        ...score,
+        instrument: nextPrimary,
+        instruments: nextInstruments,
+        trackCount: nextTrackCount,
+        metadataVersion: SCORE_METADATA_VERSION,
+      },
+      changed: true,
+    };
+  } catch {
+    return { updated: score, changed: false };
+  }
+}
+
+/**
+ * Re-indexes saved scores in IndexedDB to refresh missing/outdated instrument tags.
+ * When `onlyOutdated` is true, runs as a lightweight one-time migration on startup.
+ */
+export function reindexLibraryScores(
+  scores: StoredScore[],
+  onlyOutdated: boolean
+): { updatedScores: StoredScore[]; scannedCount: number; updatedCount: number } {
+  const updatedScores: StoredScore[] = [];
+  let scannedCount = 0;
+
+  for (const score of scores) {
+    if (!score.fileBytes || score.fileBytes.byteLength === 0) continue;
+    if (onlyOutdated && (score.metadataVersion ?? 0) >= SCORE_METADATA_VERSION) continue;
+    scannedCount += 1;
+    const { updated, changed } = reindexStoredScoreMetadata(score);
+    if (changed) updatedScores.push(updated);
+  }
+
+  return {
+    updatedScores,
+    scannedCount,
+    updatedCount: updatedScores.length,
+  };
 }
 
 /**
@@ -118,18 +228,7 @@ export async function parseTabFileToStoredScore(
   const buffer = await file.arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const parsed = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes);
-  const instruments = Array.from(
-    new Set<InstrumentType>(
-      parsed.tracks.map((t) =>
-        inferInstrument(
-          t.name,
-          t.isPercussion,
-          t.staves[0]?.tuning ? Array.from(t.staves[0].tuning) : [],
-          t.playbackInfo?.program ?? -1
-        )
-      )
-    )
-  );
+  const instruments = extractScoreInstruments(parsed);
   const ext = file.name.split('.').pop()?.toUpperCase() || 'GP';
   return {
     id: `score-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -148,6 +247,7 @@ export async function parseTabFileToStoredScore(
     sourceFileName: file.name,
     sourceFileSize: file.size,
     sourceFileLastModified: file.lastModified,
+    metadataVersion: SCORE_METADATA_VERSION,
   };
 }
 

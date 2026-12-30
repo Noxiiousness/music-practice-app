@@ -1,5 +1,5 @@
-import { FileUp, HelpCircle, History, Music, Plus, RefreshCw, Search, Share2, Star, Swords, Trash2, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { FileUp, HelpCircle, History, ListMusic, Music, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Star, Swords, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { HeadToHeadPanel } from '../components/HeadToHeadPanel';
 import { ProfileBadgePill } from '../components/ProfileSwitcherModal';
 import { buildStarterEtudeScore } from '../data/starterScores';
@@ -8,8 +8,14 @@ import {
   shareOrDownloadScoreFile,
   type ChallengePayload,
 } from '../social/challengeShare';
-import type { InstrumentType, StoredPracticeSession, StoredScore } from '../storage/db';
-import { isDirectoryPickerSupported, SUPPORTED_TAB_ACCEPT } from '../storage/folderImport';
+import type { StoredPracticeSession, StoredScore } from '../storage/db';
+import {
+  getAvailableLibraryFilters,
+  isDirectoryPickerSupported,
+  matchesLibraryFilter,
+  SUPPORTED_TAB_ACCEPT,
+  type LibraryFilter,
+} from '../storage/folderImport';
 import type { UserProfile } from '../storage/profiles';
 import { formatDateDdMmYyyy, formatDurationSeconds } from '../utils/dateFormatter';
 
@@ -27,6 +33,7 @@ interface LibraryPageProps {
   onImportScore: (score: StoredScore) => Promise<void>;
   onBatchImportFiles: (files: FileList | File[]) => Promise<string>;
   onScanFolder: () => Promise<string>;
+  onRescanTracks: () => Promise<string>;
   onToggleFavorite: (score: StoredScore) => Promise<void>;
   onDeleteScore: (id: string) => Promise<void>;
   onClearSessions: () => Promise<void>;
@@ -34,7 +41,30 @@ interface LibraryPageProps {
   onOpenHelp: () => void;
 }
 
-type LibraryFilter = 'ALL' | 'FAVORITES' | InstrumentType;
+const LIBRARY_FILTERS_OPEN_KEY = 'library_filters_open_v1';
+
+function loadLibraryFiltersOpen(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(LIBRARY_FILTERS_OPEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveLibraryFiltersOpen(open: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(LIBRARY_FILTERS_OPEN_KEY, open ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function formatLibraryFilterLabel(filter: LibraryFilter): string {
+  if (filter === 'ALL') return 'All';
+  if (filter === 'FAVORITES') return 'Favorites';
+  return filter.charAt(0) + filter.slice(1).toLowerCase();
+}
 
 export function LibraryPage({
   scores,
@@ -50,6 +80,7 @@ export function LibraryPage({
   onImportScore,
   onBatchImportFiles,
   onScanFolder,
+  onRescanTracks,
   onToggleFavorite,
   onDeleteScore,
   onClearSessions,
@@ -60,23 +91,43 @@ export function LibraryPage({
   const dirPickerSupported = isDirectoryPickerSupported();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('ALL');
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(() => loadLibraryFiltersOpen());
   const [status, setStatus] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historyTab, setHistoryTab] = useState<'MINE' | 'H2H'>('MINE');
 
-  const filteredScores = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return scores.filter((s) => {
-      if (filter === 'FAVORITES' && !s.isFavorite) return false;
-      if ((filter === 'GUITAR' || filter === 'BASS' || filter === 'UKULELE' || filter === 'VIOLIN' || filter === 'MANDOLIN' || filter === 'HARMONICA' || filter === 'VOCALS' || filter === 'PIANO' || filter === 'DRUMS') && !s.instruments.includes(filter)) {
-        return false;
-      }
-      if (!q) return true;
-      return s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q);
+  const availableFilters = useMemo(() => getAvailableLibraryFilters(scores), [scores]);
+
+  useEffect(() => {
+    if (filter !== 'ALL' && !availableFilters.includes(filter)) {
+      setFilter('ALL');
+    }
+  }, [availableFilters, filter]);
+
+  const toggleFiltersOpen = () => {
+    setFiltersOpen((prev) => {
+      const next = !prev;
+      saveLibraryFiltersOpen(next);
+      return next;
     });
-  }, [scores, query, filter]);
+  };
+
+  const filteredScores = useMemo(
+    () => scores.filter((s) => matchesLibraryFilter(s, filter, query)),
+    [scores, query, filter]
+  );
+
+  async function handleRescanTracks() {
+    setIsScanning(true);
+    try {
+      const msg = await onRescanTracks();
+      setStatus(msg);
+    } finally {
+      setIsScanning(false);
+    }
+  }
 
   async function handleFileSelect(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -155,6 +206,15 @@ export function LibraryPage({
           </button>
           <button
             className="icon-btn"
+            aria-label="Rescan tracks and refresh metadata"
+            title="Rescan Tracks / Refresh Metadata"
+            disabled={isScanning || scores.length === 0}
+            onClick={() => void handleRescanTracks()}
+          >
+            <ListMusic size={18} />
+          </button>
+          <button
+            className="icon-btn"
             aria-label={watchedFolderName ? `Scan ${watchedFolderName} for new tabs` : 'Scan folder for new tabs'}
             title={watchedFolderName ? `Scan "${watchedFolderName}"` : 'Scan folder / batch import'}
             disabled={isScanning}
@@ -219,30 +279,63 @@ export function LibraryPage({
         </div>
       )}
 
-      <div style={{ position: 'relative' }}>
-        <Search
-          size={16}
-          style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
-        />
-        <input
-          className="input"
-          style={{ paddingLeft: 36 }}
-          placeholder="Search scores or artists..."
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      <div className="library-search-row">
+        <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+          <Search
+            size={16}
+            style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}
+          />
+          <input
+            className="input"
+            style={{ paddingLeft: 36 }}
+            placeholder="Search scores or artists..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className={`library-filter-btn ${filtersOpen || filter !== 'ALL' ? 'active' : ''}`}
+          aria-expanded={filtersOpen}
+          aria-label={filter === 'ALL' ? 'Toggle instrument filters' : `Filter active: ${formatLibraryFilterLabel(filter)}. Toggle filters`}
+          onClick={toggleFiltersOpen}
+        >
+          <SlidersHorizontal size={14} />
+          <span>{filter === 'ALL' ? 'Filter' : `Filter: ${formatLibraryFilterLabel(filter)}`}</span>
+          {filter !== 'ALL' && <span className="library-filter-dot" aria-hidden="true" />}
+        </button>
+        {filter !== 'ALL' && (
+          <button
+            type="button"
+            className="library-filter-clear"
+            aria-label="Clear active filter"
+            title="Clear filter"
+            onClick={() => setFilter('ALL')}
+          >
+            <X size={15} />
+          </button>
+        )}
       </div>
 
-      <div className="chip-row">
-        {(['ALL', 'FAVORITES', 'GUITAR', 'BASS', 'UKULELE', 'VIOLIN', 'MANDOLIN', 'HARMONICA', 'VOCALS', 'PIANO', 'DRUMS'] as LibraryFilter[]).map((item) => (
-          <button
-            key={item}
-            className={`chip ${filter === item ? 'active' : ''}`}
-            onClick={() => setFilter(item)}
-          >
-            {item === 'ALL' ? 'All' : item === 'FAVORITES' ? 'Favorites' : item.charAt(0) + item.slice(1).toLowerCase()}
-          </button>
-        ))}
+      <div
+        className={`library-filter-drawer ${filtersOpen ? 'library-filter-drawer--open' : ''}`}
+        aria-hidden={!filtersOpen}
+      >
+        <div className="library-filter-drawer-inner">
+          <div className="chip-row" style={{ paddingTop: 2 }}>
+            {availableFilters.map((item) => (
+              <button
+                key={item}
+                type="button"
+                tabIndex={filtersOpen ? 0 : -1}
+                className={`chip ${filter === item ? 'active' : ''}`}
+                onClick={() => setFilter(item)}
+              >
+                {formatLibraryFilterLabel(item)}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {status && (

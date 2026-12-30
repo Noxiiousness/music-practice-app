@@ -15,7 +15,12 @@ import {
   type FretboardTrackTimeline,
   type SolvedFretboardBeat,
 } from '../../music/playAlongModels';
-import { buildGuitarHardware, type BuiltGuitarHardware } from '../../music/threeGuitarBuilder';
+import {
+  buildCapoMesh,
+  buildGuitarHardware,
+  type BuiltCapoMesh,
+  type BuiltGuitarHardware,
+} from '../../music/threeGuitarBuilder';
 import {
   computeGhostFingerTargets,
   computeGhostHandPalmGeometry,
@@ -25,6 +30,7 @@ import {
   computeNeckNoteVisualState,
   computeNeckWidthAtZ,
   computeNextNoteGuideArc,
+  computeNotePhysicalZ,
   computePitchStopZ,
   computeRuleOf18FretZ,
   computeStringRayX,
@@ -32,6 +38,7 @@ import {
   computeTargetNeckSlideZ,
   computeThreeNeckCameraFraming,
   GUITAR_NECK_DIMENSIONS,
+  resolvePhysicalFret,
   type NeckDimensions,
   type NeckNotePhase,
   type NextNoteGuideArc,
@@ -803,6 +810,20 @@ export function HybridNotedropStage({
     let currentHardware: BuiltGuitarHardware | null = null;
     let builtHardwareKey = '';
 
+    // 3b. Procedural 3D Capo Container (attached inside neckGroup so it moves/pans/zooms in lockstep)
+    const capoContainer = new THREE.Group();
+    neckGroup.add(capoContainer);
+    let currentCapoMesh: BuiltCapoMesh | null = null;
+    let builtCapoKey = '';
+    const clearCapoMesh = () => {
+      if (currentCapoMesh) {
+        capoContainer.remove(currentCapoMesh.group);
+        currentCapoMesh.dispose();
+        currentCapoMesh = null;
+      }
+      builtCapoKey = '';
+    };
+
     // 8. Strings & Additive Amber Glow Tubes (driven by FrettedInstrumentProfile)
     const glowFadeTex = createGlowFadeTexture();
     disposables.push(glowFadeTex);
@@ -1127,6 +1148,22 @@ export function HybridNotedropStage({
       const themeId = normalizeAccentPreset(p.accentPreset);
       syncHardwareAndStrings(curProfile, p.guitarStyle, p.ukuleleTuningMode, themeId);
 
+      // Sync procedural 3D Capo mesh (only when capo > 0 on fretted instruments)
+      const activeCapo = !isFretless
+        ? Math.max(0, Math.min(activeDims.maxFrets - 2, Math.round(p.timeline?.capo ?? 0)))
+        : 0;
+      if (activeCapo > 0) {
+        const capoKey = `${curProfile.id}_${activeCapo}_${themeId}`;
+        if (capoKey !== builtCapoKey) {
+          clearCapoMesh();
+          currentCapoMesh = buildCapoMesh(activeCapo, activeDims, themeId);
+          capoContainer.add(currentCapoMesh.group);
+          builtCapoKey = capoKey;
+        }
+      } else if (currentCapoMesh) {
+        clearCapoMesh();
+      }
+
       if (fingerTapesGroup) {
         fingerTapesGroup.visible = p.showViolinFingerTapes;
       }
@@ -1156,8 +1193,11 @@ export function HybridNotedropStage({
       }
 
       const targetAnchor = activeBeat?.anchorFret ?? nextBeat?.anchorFret ?? 1;
+      const physicalAnchor = activeCapo > 0
+        ? Math.max(activeCapo + 1, resolvePhysicalFret(targetAnchor, activeCapo, activeDims.maxFrets))
+        : targetAnchor;
       const targetSlideZ = computeTargetNeckSlideZ(
-        targetAnchor,
+        physicalAnchor,
         activeDims.maxFrets,
         activeDims.scaleLength,
         isFretless
@@ -1189,7 +1229,9 @@ export function HybridNotedropStage({
       const nextNotes = (nextBeat?.notes ?? []).filter(
         (n) => n.stringNumber >= 1 && n.stringNumber <= stringCount
       );
-      const activeFretSet = new Set<number>(activeNotes.map((n) => n.fret));
+      const activeFretSet = new Set<number>(
+        activeNotes.map((n) => (activeCapo > 0 ? resolvePhysicalFret(n.fret, activeCapo, activeDims.maxFrets) : n.fret))
+      );
       const activeByString = new Map<number, { fret: number; finger: Finger }>();
       for (const n of activeNotes) {
         const sIdx = Math.max(0, Math.min(stringCount - 1, stringCount - n.stringNumber));
@@ -1226,7 +1268,13 @@ export function HybridNotedropStage({
           const glowHex = resolveActiveNoteColor(activeEntry.finger, p.colorCodeFingers);
           sm.mat.emissive.set(glowHex);
           sm.glowMat.color.set(glowHex);
-          const noteZ = computePitchStopZ(activeEntry.fret, activeDims.scaleLength, isFretless);
+          const noteZ = computeNotePhysicalZ(
+            activeEntry.fret,
+            activeCapo,
+            activeDims.scaleLength,
+            isFretless,
+            activeDims.maxFrets
+          );
           const halfGlow = 2.6;
           const gStartZ = Math.max(0, noteZ - halfGlow);
           const gEndZ = Math.min(activeNeckEndZ, noteZ + halfGlow);
@@ -1325,7 +1373,13 @@ export function HybridNotedropStage({
           continue;
         }
         const sIdx = Math.max(0, Math.min(stringCount - 1, stringCount - marker.stringNumber));
-        const noteZ = computePitchStopZ(marker.fret, activeDims.scaleLength, isFretless);
+        const noteZ = computeNotePhysicalZ(
+          marker.fret,
+          activeCapo,
+          activeDims.scaleLength,
+          isFretless,
+          activeDims.maxFrets
+        );
         const noteX = computeTaperedStringX(sIdx, stringCount, noteZ, activeDims);
         const mat = sprite.material as THREE.SpriteMaterial;
         const tex = marker.phase === 'UPCOMING'
@@ -1366,7 +1420,8 @@ export function HybridNotedropStage({
           displayTick,
           guideLookaheadTicks,
           activeDims,
-          isFretless
+          isFretless,
+          activeCapo
         );
         if (arc) {
           const startColorHex = p.colorCodeFingers
@@ -1401,9 +1456,15 @@ export function HybridNotedropStage({
       if (ghostCtx) {
         ghostCtx.clearRect(0, 0, viewW, viewH);
         if (p.showGhostHand && viewW > 0 && viewH > 0) {
+          const ghostActiveNotes = activeCapo > 0
+            ? activeNotes.map((n) => ({
+                ...n,
+                fret: n.fret > 0 ? resolvePhysicalFret(n.fret, activeCapo, activeDims.maxFrets) : 0,
+              }))
+            : activeNotes;
           const fingerTargets = computeGhostFingerTargets(
-            targetAnchor,
-            activeNotes,
+            physicalAnchor,
+            ghostActiveNotes,
             stringCount,
             activeDims.maxFrets
           );
@@ -1549,6 +1610,7 @@ export function HybridNotedropStage({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       clearGuideMesh();
+      clearCapoMesh();
       if (currentHardware) {
         currentHardware.dispose();
         currentHardware = null;
