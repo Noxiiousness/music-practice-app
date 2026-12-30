@@ -2,6 +2,7 @@ import { BookOpen, Library, Music2, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ScreenGuideModal } from './components/ScreenGuideModal';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { buildStarterEtudeScore } from './data/starterScores';
 import type { TutorialScreenId } from './data/tutorials';
 import type { CheckpointModuleDef } from './learn/learnCurriculum';
@@ -442,6 +443,8 @@ export function App() {
           onClose={() => setGuideScreen(null)}
         />
       )}
+
+      <UpdatePrompt />
     </div>
   );
 }
