@@ -11,6 +11,7 @@ import {
 } from '../music/playAlongModels';
 import type {
   AppSettings,
+  GuitarStyle,
   PianoKeyCount,
   PianoSplitMode,
   PracticeLayoutMode,
@@ -297,7 +298,21 @@ export function PracticeControlsSheet({
         {/* Instrument-Specific Visualizer Controls */}
         {(activeCategory === 'GUITAR' || activeCategory === 'BASS') && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--outline-variant)' }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Fretboard Visualizer</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Guitar 3D Model & Visualizer</div>
+            <div className="chip-row">
+              {([
+                { id: 'ELECTRIC', label: 'Electric' },
+                { id: 'ACOUSTIC', label: 'Acoustic' },
+              ] as Array<{ id: GuitarStyle; label: string }>).map((opt) => (
+                <button
+                  key={opt.id}
+                  className={`chip ${settings.guitarStyle === opt.id ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ guitarStyle: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <div className="chip-row">
               <button
                 className={`chip ${settings.isFretboardPerspective ? 'active' : ''}`}

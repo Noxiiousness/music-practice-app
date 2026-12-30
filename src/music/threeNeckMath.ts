@@ -3,6 +3,7 @@ export const MAX_NECK_FRETS = 22;
 export const NUT_WIDTH = 1.72;
 export const END_WIDTH = 2.28;
 export const HEADSTOCK_STUB_Z = -1.6;
+export const BRIDGE_Z = 25.8;
 
 /**
  * Standard rule-of-18 logarithmic fret distance from the nut (z = 0).
@@ -54,6 +55,24 @@ export function computeTaperedStringX(
   z: number
 ): number {
   const widthAtZ = computeNeckWidthAtZ(z);
+  if (stringCount <= 1) return 0;
+  const norm = Math.max(0, Math.min(stringCount - 1, stringIndex)) / (stringCount - 1);
+  return (0.42 - norm * 0.84) * widthAtZ;
+}
+
+/**
+ * Extends the exact linear nut-to-fret-22 string ray continuously past fret 22
+ * all the way to BRIDGE_Z so every string runs dead-straight into its bridge saddle/pin.
+ */
+export function computeStringRayX(
+  stringIndex: number,
+  stringCount: number,
+  z: number,
+  maxFrets: number = MAX_NECK_FRETS
+): number {
+  const endZ = Math.max(0.001, computeRuleOf18FretZ(maxFrets));
+  const t = Math.max(0, z / endZ);
+  const widthAtZ = NUT_WIDTH + (END_WIDTH - NUT_WIDTH) * t;
   if (stringCount <= 1) return 0;
   const norm = Math.max(0, Math.min(stringCount - 1, stringIndex)) / (stringCount - 1);
   return (0.42 - norm * 0.84) * widthAtZ;
@@ -119,4 +138,82 @@ export function computeTargetNeckSlideZ(
   }
   const maxFocusZ = computeFretSlotCenterZ(Math.max(5, maxFrets - 5));
   return Math.min(maxFocusZ, computeFretSlotCenterZ(clamped + 1));
+}
+
+export type NeckNotePhase = 'UPCOMING' | 'ACTIVE' | 'PLAYED';
+
+export interface NeckNoteVisualState {
+  phase: NeckNotePhase;
+  opacity: number;
+  scaleFactor: number;
+}
+
+/**
+ * Look-ahead window (~1.6s, clamped between 1 and 2 beats) for upcoming ghost notes.
+ */
+export function computeNeckLookaheadTicks(
+  effectiveBpm: number,
+  ticksPerBeat: number = 960
+): number {
+  const safeBpm = Math.max(20, effectiveBpm);
+  const ticksPerSec = (safeBpm / 60) * ticksPerBeat;
+  return Math.max(ticksPerBeat, Math.min(2 * ticksPerBeat, 1.6 * ticksPerSec));
+}
+
+/**
+ * Quick post-note fade-out duration (~200ms) converted into ticks.
+ */
+export function computeNeckFadeOutTicks(
+  effectiveBpm: number,
+  fadeMs: number = 200,
+  ticksPerBeat: number = 960
+): number {
+  const safeBpm = Math.max(20, effectiveBpm);
+  const ticksPerSec = (safeBpm / 60) * ticksPerBeat;
+  return Math.max(40, (fadeMs / 1000) * ticksPerSec);
+}
+
+/**
+ * Computes visual phase, opacity, and scale factor for a note on the 3D fretboard.
+ * - Upcoming: fades 0 -> 0.45 and scales 0.8 -> 1.0 as it approaches the playhead.
+ * - Active: full solid amber/gold pill (1.0 opacity, 1.0 scale).
+ * - Played: fades 1.0 -> 0 over fadeOutTicks (~200ms) after ending.
+ */
+export function computeNeckNoteVisualState(
+  displayTick: number,
+  startTick: number,
+  endTick: number,
+  lookaheadTicks: number,
+  fadeOutTicks: number
+): NeckNoteVisualState | null {
+  if (displayTick >= startTick && displayTick < endTick) {
+    return { phase: 'ACTIVE', opacity: 1.0, scaleFactor: 1.0 };
+  }
+
+  if (startTick > displayTick && lookaheadTicks > 0) {
+    const dt = startTick - displayTick;
+    if (dt <= lookaheadTicks) {
+      const progress = Math.max(0, Math.min(1, 1 - dt / lookaheadTicks));
+      return {
+        phase: 'UPCOMING',
+        opacity: progress * 0.45,
+        scaleFactor: 0.8 + progress * 0.2,
+      };
+    }
+    return null;
+  }
+
+  if (displayTick >= endTick && fadeOutTicks > 0) {
+    const dt = displayTick - endTick;
+    if (dt <= fadeOutTicks) {
+      const fadeProg = Math.max(0, Math.min(1, dt / fadeOutTicks));
+      return {
+        phase: 'PLAYED',
+        opacity: 1 - fadeProg,
+        scaleFactor: 1 - fadeProg * 0.14,
+      };
+    }
+  }
+
+  return null;
 }

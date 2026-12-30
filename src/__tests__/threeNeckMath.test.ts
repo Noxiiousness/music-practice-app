@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BRIDGE_Z,
   computeFretSlotCenterZ,
+  computeNeckFadeOutTicks,
+  computeNeckLookaheadTicks,
+  computeNeckNoteVisualState,
   computeNeckWidthAtZ,
   computeRuleOf18FretZ,
+  computeStringRayX,
   computeTaperedStringX,
   computeTargetNeckSlideZ,
   computeThreeNeckCameraFraming,
@@ -11,6 +16,7 @@ import {
   NUT_WIDTH,
   SCALE_LENGTH,
 } from '../music/threeNeckMath';
+import { DEFAULT_SETTINGS } from '../storage/db';
 
 describe('threeNeckMath', () => {
   it('computes accurate rule-of-18 logarithmic fret positions', () => {
@@ -68,5 +74,52 @@ describe('threeNeckMath', () => {
     }
     expect(portraitHybrid.offsetY).toBeLessThan(portrait.offsetY);
     expect(portrait.offsetY).toBe(0);
+  });
+
+  it('computes upcoming ghost fade-in, active hit, and quick played fade-out states', () => {
+    const lookahead = computeNeckLookaheadTicks(120, 960);
+    const fadeOut = computeNeckFadeOutTicks(120, 200, 960);
+    expect(lookahead).toBeGreaterThanOrEqual(960);
+    expect(lookahead).toBeLessThanOrEqual(1920);
+    expect(fadeOut).toBeCloseTo(384, 0);
+
+    // Too far ahead -> hidden
+    expect(computeNeckNoteVisualState(0, 5000, 5480, lookahead, fadeOut)).toBeNull();
+
+    // Upcoming halfway through lookahead -> ghost ring fading in & scaling up
+    const upcomingEarly = computeNeckNoteVisualState(1000 - lookahead * 0.8, 1000, 1480, lookahead, fadeOut)!;
+    const upcomingLate = computeNeckNoteVisualState(1000 - lookahead * 0.1, 1000, 1480, lookahead, fadeOut)!;
+    expect(upcomingEarly.phase).toBe('UPCOMING');
+    expect(upcomingLate.phase).toBe('UPCOMING');
+    expect(upcomingLate.opacity).toBeGreaterThan(upcomingEarly.opacity);
+    expect(upcomingLate.opacity).toBeLessThanOrEqual(0.45);
+    expect(upcomingEarly.scaleFactor).toBeGreaterThanOrEqual(0.8);
+    expect(upcomingLate.scaleFactor).toBeGreaterThan(upcomingEarly.scaleFactor);
+    expect(upcomingLate.scaleFactor).toBeLessThanOrEqual(1.0);
+
+    // Active -> solid 1.0
+    const active = computeNeckNoteVisualState(1200, 1000, 1480, lookahead, fadeOut)!;
+    expect(active).toEqual({ phase: 'ACTIVE', opacity: 1.0, scaleFactor: 1.0 });
+
+    // Played fade-out -> drops cleanly to 0
+    const fadeMid = computeNeckNoteVisualState(1480 + fadeOut * 0.5, 1000, 1480, lookahead, fadeOut)!;
+    expect(fadeMid.phase).toBe('PLAYED');
+    expect(fadeMid.opacity).toBeCloseTo(0.5, 2);
+    expect(computeNeckNoteVisualState(1480 + fadeOut + 5, 1000, 1480, lookahead, fadeOut)).toBeNull();
+  });
+
+  it('extends straight collinear string rays continuously to BRIDGE_Z and defaults to Electric', () => {
+    const endZ = computeRuleOf18FretZ(MAX_NECK_FRETS);
+    expect(DEFAULT_SETTINGS.guitarStyle).toBe('ELECTRIC');
+    for (let s = 0; s < 6; s++) {
+      const xNut = computeStringRayX(s, 6, 0);
+      const xEnd = computeStringRayX(s, 6, endZ);
+      const xBridge = computeStringRayX(s, 6, BRIDGE_Z);
+      expect(xEnd).toBeCloseTo(computeTaperedStringX(s, 6, endZ), 5);
+      // Same slope from nut->fret 22 and fret 22->bridge (zero kink)
+      const slopeNeck = (xEnd - xNut) / endZ;
+      const slopeBody = (xBridge - xEnd) / (BRIDGE_Z - endZ);
+      expect(slopeBody).toBeCloseTo(slopeNeck, 5);
+    }
   });
 });

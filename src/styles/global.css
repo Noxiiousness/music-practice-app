@@ -492,7 +492,21 @@ select {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: radial-gradient(ellipse at 52% 46%, var(--surface-low) 0%, var(--bg) 76%);
+  background: radial-gradient(
+    ellipse at 52% 46%,
+    color-mix(in srgb, var(--primary) 20%, var(--surface-high)) 0%,
+    color-mix(in srgb, var(--primary-container) 34%, var(--surface)) 44%,
+    var(--bg) 82%
+  );
+}
+
+[data-theme='light'] .notedrop-stage {
+  background: radial-gradient(
+    ellipse at 52% 46%,
+    color-mix(in srgb, var(--primary-container) 55%, var(--surface)) 0%,
+    var(--surface-low) 48%,
+    var(--bg) 84%
+  );
 }
 
 .notedrop-neck-canvas {
@@ -513,6 +527,178 @@ select {
   border: none;
   pointer-events: none;
   z-index: 4;
+  --tab-line: rgba(148, 163, 184, 0.30);
+  --tab-label: rgba(203, 213, 225, 0.80);
+  --tab-note: #e2e8f0;
+  --tab-active: #f5a623;
+  --tab-active-glow: rgba(245, 166, 35, 0.72);
+  --tab-slur: rgba(203, 213, 225, 0.72);
+}
+
+.notedrop-tab-overlay--light {
+  --tab-line: rgba(71, 85, 105, 0.30);
+  --tab-label: rgba(51, 65, 85, 0.86);
+  --tab-note: #1e293b;
+  --tab-active: #d97706;
+  --tab-active-glow: rgba(217, 119, 6, 0.45);
+  --tab-slur: rgba(51, 65, 85, 0.72);
+}
+
+.notedrop-tab-labels {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+}
+
+.notedrop-tab-label {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--tab-label);
+}
+
+.notedrop-tab-viewport {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 10%,
+    #000 88%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 10%,
+    #000 88%,
+    transparent 100%
+  );
+}
+
+.notedrop-tab-strings {
+  position: absolute;
+  inset: 0;
+}
+
+.notedrop-tab-string-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--tab-line);
+}
+
+.notedrop-tab-track {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+}
+
+.notedrop-tab-barline {
+  position: absolute;
+  width: 1px;
+  background: var(--tab-line);
+  opacity: 0.75;
+}
+
+.notedrop-tab-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.notedrop-tab-slur {
+  stroke: var(--tab-slur);
+  stroke-width: 1.2;
+}
+
+.notedrop-tab-bend {
+  stroke: var(--tab-active);
+  stroke-width: 1.25;
+  opacity: 0.82;
+}
+
+.notedrop-tab-slur-text,
+.notedrop-tab-bend-text {
+  font-size: 8px;
+  font-weight: 700;
+  fill: var(--tab-label);
+}
+
+.notedrop-tab-bend-text {
+  fill: var(--tab-active);
+}
+
+/* Fixed box geometry so active note glow/scale NEVER shifts adjacent text */
+.notedrop-tab-note {
+  position: absolute;
+  width: 22px;
+  height: 18px;
+  line-height: 18px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--tab-note);
+  text-shadow: 0 0 6px var(--bg), 0 0 10px var(--bg);
+  transform: translate3d(-50%, -50%, 0) scale(1);
+  will-change: transform, opacity;
+  transition: color 90ms ease, opacity 140ms ease, transform 90ms ease;
+}
+
+.notedrop-tab-note[data-state='upcoming'] {
+  opacity: 0.76;
+  transform: translate3d(-50%, -50%, 0) scale(1);
+}
+
+.notedrop-tab-note[data-state='active'] {
+  color: var(--tab-active);
+  opacity: 1;
+  text-shadow: 0 0 10px var(--tab-active-glow), 0 0 5px var(--bg);
+  transform: translate3d(-50%, -50%, 0) scale(1.14);
+}
+
+.notedrop-tab-note[data-state='played'] {
+  opacity: 0.32;
+  transform: translate3d(-50%, -50%, 0) scale(0.96);
+}
+
+.notedrop-tab-playhead {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--tab-active);
+  box-shadow: 0 0 10px var(--tab-active-glow);
+}
+
+.notedrop-tab-playhead-tick {
+  position: absolute;
+  left: -0.5px;
+  width: 3px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--tab-active);
+}
+
+.notedrop-tab-playhead-tick--top {
+  top: -7px;
+}
+
+.notedrop-tab-playhead-tick--bot {
+  bottom: -7px;
 }
 
 @media (min-width: 680px) {
@@ -523,6 +709,54 @@ select {
     width: min(560px, 64%);
     height: 136px;
   }
+}
+
+.notedrop-style-toggle {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 22, 40, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 6;
+}
+
+.notedrop-style-toggle--light {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(71, 85, 105, 0.24);
+}
+
+.notedrop-style-btn {
+  border: none;
+  background: transparent;
+  color: rgba(203, 213, 225, 0.85);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.notedrop-style-toggle--light .notedrop-style-btn {
+  color: #334155;
+}
+
+.notedrop-style-btn.active {
+  background: #f5a623;
+  color: #0b1220;
+}
+
+.notedrop-style-toggle--light .notedrop-style-btn.active {
+  background: #d97706;
+  color: #ffffff;
 }
 
 .fretboard-stage-wrap {

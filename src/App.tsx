@@ -32,9 +32,14 @@ import {
   loadSettingsSync,
   putAchievements,
   putChallengeRecord,
+  putChallengeRecords,
   putCheckpoint,
+  putCheckpoints,
   putDrillStat,
+  putDrillStats,
   putScore,
+  putScores,
+  putSessions,
   saveSettings,
   type AchievementRecord,
   type AppSettings,
@@ -44,6 +49,11 @@ import {
   type StoredScore,
   type TestCheckpointRecord,
 } from './storage/db';
+import {
+  buildBackupFilename,
+  parseLibraryBackup,
+  serializeLibraryBackup,
+} from './storage/libraryBackup';
 import { todayIsoDayKey } from './utils/dateFormatter';
 
 type Tab = 'library' | 'practice' | 'learn' | 'settings';
@@ -297,6 +307,90 @@ export function App() {
     recordDailyActivity(durationSeconds, 25, false);
   }
 
+  function handleExportLibrary(): { scoreCount: number; sessionCount: number } {
+    const payload = serializeLibraryBackup({
+      settings,
+      scores,
+      sessions,
+      drillStats,
+      checkpoints,
+      challenges,
+      achievements,
+    });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = buildBackupFilename();
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return { scoreCount: scores.length, sessionCount: sessions.length };
+  }
+
+  async function handleImportLibrary(jsonText: string): Promise<{
+    addedScores: number;
+    updatedScores: number;
+    totalSessions: number;
+  }> {
+    const parsed = parseLibraryBackup(jsonText);
+    const existingIds = new Set(scores.map((s) => s.id));
+    let addedScores = 0;
+    let updatedScores = 0;
+    for (const s of parsed.scores) {
+      if (existingIds.has(s.id)) updatedScores++;
+      else addedScores++;
+    }
+
+    await Promise.all([
+      putScores(parsed.scores),
+      putSessions(parsed.sessions),
+      putDrillStats(parsed.drillStats),
+      putCheckpoints(parsed.checkpoints),
+      putChallengeRecords(parsed.challenges),
+      putAchievements(parsed.achievements),
+    ]);
+
+    const mergedSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...parsed.settings,
+      hasCompletedOnboarding: true,
+    };
+    await saveSettings(mergedSettings);
+
+    const [
+      nextScores,
+      nextSessions,
+      nextDrillStats,
+      nextCheckpoints,
+      nextChallenges,
+      nextAchievements,
+    ] = await Promise.all([
+      getAllScores(),
+      getAllSessions(),
+      getAllDrillStats(),
+      getAllCheckpoints(),
+      getAllChallengeRecords(),
+      getAllAchievements(),
+    ]);
+
+    setSettings(mergedSettings);
+    setScores(nextScores);
+    setSessions(nextSessions);
+    setDrillStats(nextDrillStats);
+    setCheckpoints(nextCheckpoints);
+    setChallenges(nextChallenges);
+    if (nextAchievements.length > 0) setAchievements(nextAchievements);
+    if (!activeScore && nextScores.length > 0) setActiveScore(nextScores[0]);
+
+    return {
+      addedScores,
+      updatedScores,
+      totalSessions: nextSessions.length,
+    };
+  }
+
   const navItems: Array<{ id: Tab; label: string; icon: typeof Library }> = [
     { id: 'library', label: 'Library', icon: Library },
     { id: 'practice', label: 'Practice', icon: Music2 },
@@ -380,7 +474,10 @@ export function App() {
           <SettingsPage
             settings={settings}
             sessions={sessions}
+            scoreCount={scores.length}
             onUpdateSettings={updateSettings}
+            onExportLibrary={handleExportLibrary}
+            onImportLibrary={handleImportLibrary}
             onClearSessions={async () => {
               await clearSessions();
               setSessions([]);

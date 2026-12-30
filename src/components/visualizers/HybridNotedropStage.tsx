@@ -1,41 +1,51 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import * as THREE from 'three';
 import type { BarTickRange } from '../../engine/practiceModels';
 import { getFretInlayDots } from '../../music/notedropGeometry';
+import { DEFAULT_TICKS_PER_BEAT, type PlaybackClock } from '../../music/playbackClock';
 import type {
   FretboardTrackTimeline,
   SolvedFretboardBeat,
 } from '../../music/playAlongModels';
+import { buildGuitarHardware, type BuiltGuitarHardware } from '../../music/threeGuitarBuilder';
 import {
+  BRIDGE_Z,
   computeFretSlotCenterZ,
+  computeNeckFadeOutTicks,
+  computeNeckLookaheadTicks,
+  computeNeckNoteVisualState,
   computeNeckWidthAtZ,
   computeRuleOf18FretZ,
+  computeStringRayX,
   computeTaperedStringX,
   computeTargetNeckSlideZ,
   computeThreeNeckCameraFraming,
   END_WIDTH,
-  HEADSTOCK_STUB_Z,
   MAX_NECK_FRETS,
   NUT_WIDTH,
+  type NeckNotePhase,
 } from '../../music/threeNeckMath';
+import type { GuitarStyle } from '../../storage/db';
 import type { ResolvedTheme } from '../../utils/practiceLayout';
 import { FloatingHorizontalTabOverlay } from './FloatingHorizontalTabOverlay';
 
-const TICKS_PER_BEAT = 960;
 const NECK_END_Z = computeRuleOf18FretZ(MAX_NECK_FRETS);
 const FRETBOARD_THICKNESS = 0.09;
 const MAPLE_BACK_DEPTH = 0.24;
-const MAX_NOTE_SPRITES = 8;
+const MAX_NOTE_SPRITES = 24;
 
 interface HybridNotedropStageProps {
   timeline?: FretboardTrackTimeline;
   barRanges: BarTickRange[];
-  currentTick: number;
+  playbackClockRef: RefObject<PlaybackClock>;
+  clockVersion: number;
   effectiveBpm: number;
   isPlaying: boolean;
   isBassFallback: boolean;
   showTabOverlay?: boolean;
   resolvedTheme?: ResolvedTheme;
+  guitarStyle?: GuitarStyle;
+  onGuitarStyleChange?: (style: GuitarStyle) => void;
 }
 
 /**
@@ -229,6 +239,45 @@ function createNoteBadgeTexture(fret: number): THREE.CanvasTexture {
 }
 
 /**
+ * Semi-transparent hollow ring texture for upcoming "ghost" notes on the 3D fretboard.
+ */
+function createGhostBadgeTexture(fret: number, theme: ResolvedTheme): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const isLight = theme === 'light';
+
+    // Very subtle translucent center fill
+    ctx.fillStyle = isLight ? 'rgba(71, 85, 105, 0.14)' : 'rgba(203, 213, 225, 0.14)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 36, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp hollow ring
+    ctx.strokeStyle = isLight ? 'rgba(71, 85, 105, 0.85)' : 'rgba(226, 232, 240, 0.92)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 36, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Clean fret number inside ghost ring
+    ctx.fillStyle = isLight ? '#1e293b' : '#f1f5f9';
+    ctx.font = `700 ${fret >= 10 ? 36 : 42}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(fret), cx, cy + 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
  * Crisp floating fret number texture placed alongside the upper-right neck edge.
  */
 function createFretLabelTexture(fret: number, active: boolean, theme: ResolvedTheme): THREE.CanvasTexture {
@@ -273,42 +322,35 @@ function orientCylinderBetween(
 export function HybridNotedropStage({
   timeline,
   barRanges,
-  currentTick,
+  playbackClockRef,
+  clockVersion,
   effectiveBpm,
   isPlaying,
   isBassFallback,
   showTabOverlay = false,
   resolvedTheme = 'dark',
+  guitarStyle = 'ELECTRIC',
+  onGuitarStyleChange,
 }: HybridNotedropStageProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({
     timeline,
-    currentTick,
     effectiveBpm,
     isPlaying,
     isBassFallback,
     showTabOverlay,
     resolvedTheme,
+    guitarStyle,
   });
   propsRef.current = {
     timeline,
-    currentTick,
     effectiveBpm,
     isPlaying,
     isBassFallback,
     showTabOverlay,
     resolvedTheme,
+    guitarStyle,
   };
-
-  const clockRef = useRef({
-    lastPropTick: currentTick,
-    lastPropTimeMs: performance.now(),
-  });
-
-  useEffect(() => {
-    clockRef.current.lastPropTick = currentTick;
-    clockRef.current.lastPropTimeMs = performance.now();
-  }, [currentTick, isPlaying, effectiveBpm, timeline]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -316,6 +358,7 @@ export function HybridNotedropStage({
 
     const disposables: Array<{ dispose: () => void }> = [];
     const badgeTextureCache = new Map<number, THREE.CanvasTexture>();
+    const ghostTextureCache = new Map<string, THREE.CanvasTexture>();
     const fretLabelCache = new Map<string, THREE.CanvasTexture>();
 
     const renderer = new THREE.WebGLRenderer({
@@ -413,21 +456,11 @@ export function HybridNotedropStage({
     neckGroup.add(bindingMesh);
     disposables.push(bindingGeom, bindingMat);
 
-    // 3. Cropped Maple Headstock Stub (top-left above nut, angled slightly back)
-    const stubGroup = new THREE.Group();
-    stubGroup.rotation.x = THREE.MathUtils.degToRad(-8);
-    const stubGeom = createTrapezoidSlabGeometry(
-      NUT_WIDTH * 1.12,
-      NUT_WIDTH + 0.04,
-      HEADSTOCK_STUB_Z,
-      0,
-      -0.02,
-      -FRETBOARD_THICKNESS - MAPLE_BACK_DEPTH * 0.85
-    );
-    const stubMesh = new THREE.Mesh(stubGeom, mapleMat);
-    stubGroup.add(stubMesh);
-    neckGroup.add(stubGroup);
-    disposables.push(stubGeom);
+    // 3. Hardware Container (Acoustic / Electric Headstock + Body, swappable & disposed cleanly)
+    const hardwareContainer = new THREE.Group();
+    neckGroup.add(hardwareContainer);
+    let currentHardware: BuiltGuitarHardware | null = null;
+    let builtHardwareStyle: GuitarStyle | null = null;
 
     // 4. Ivory / Bone Nut at fret 0
     const nutGeom = new THREE.BoxGeometry(NUT_WIDTH + 0.04, 0.095, 0.14);
@@ -529,33 +562,62 @@ export function HybridNotedropStage({
     }> = [];
     let stringDisposables: Array<{ dispose: () => void }> = [];
 
-    const rebuildStrings = (count: number, isBass: boolean) => {
-      if (builtStringCount === count) return;
+    const syncHardwareAndStrings = (style: GuitarStyle, count: number, isBass: boolean) => {
+      if (builtHardwareStyle === style && builtStringCount === count) return;
+
+      // Dispose previous headstock/body hardware cleanly before building new style
+      if (currentHardware) {
+        hardwareContainer.remove(currentHardware.group);
+        currentHardware.dispose();
+        currentHardware = null;
+      }
+      currentHardware = buildGuitarHardware(style, count, FRETBOARD_THICKNESS);
+      hardwareContainer.add(currentHardware.group);
+      builtHardwareStyle = style;
+
       for (const obj of stringDisposables) obj.dispose();
       stringDisposables = [];
       stringsContainer.clear();
       stringMeshes = [];
       builtStringCount = count;
 
+      const pegs = currentHardware.pegPositions;
+
       for (let sIdx = 0; sIdx < count; sIdx++) {
         const gauge = count <= 1 ? 0.5 : sIdx / (count - 1); // 0=high e, 1=low E
-        const isWound = isBass || gauge >= 0.48;
+        const isWound = isBass || style === 'ACOUSTIC' ? gauge >= 0.3 : gauge >= 0.48;
         const radius = 0.011 + gauge * (isBass ? 0.025 : 0.021);
-        const startPos = new THREE.Vector3(computeTaperedStringX(sIdx, count, 0), 0.072, HEADSTOCK_STUB_Z * 0.6);
-        const bridgePos = new THREE.Vector3(computeTaperedStringX(sIdx, count, NECK_END_Z), 0.072, NECK_END_Z);
-        const unitDir = new THREE.Vector3().subVectors(bridgePos, startPos).normalize();
+        const nutPos = new THREE.Vector3(computeStringRayX(sIdx, count, 0), 0.072, 0);
+        const bridgePos = new THREE.Vector3(computeStringRayX(sIdx, count, BRIDGE_Z), 0.072, BRIDGE_Z);
+        const unitDir = new THREE.Vector3().subVectors(bridgePos, nutPos).normalize();
+        const stringColor = style === 'ACOUSTIC' && isWound
+          ? 0xd69f56
+          : isWound
+            ? 0xd4c0a1
+            : 0xe2e8f0;
 
+        // Main playable string run: Nut (z=0) -> Bridge saddle / ivory pin (z=BRIDGE_Z)
         const geom = new THREE.CylinderGeometry(radius, radius, 1, 10);
         const mat = new THREE.MeshStandardMaterial({
-          color: isWound ? 0xd4c0a1 : 0xe2e8f0,
+          color: stringColor,
           metalness: 0.88,
-          roughness: 0.26,
+          roughness: 0.25,
           emissive: new THREE.Color(0xf5a623),
           emissiveIntensity: 0,
         });
         const mesh = new THREE.Mesh(geom, mat);
-        orientCylinderBetween(mesh, startPos, bridgePos);
+        orientCylinderBetween(mesh, nutPos, bridgePos);
         stringsContainer.add(mesh);
+
+        // Headstock string run: Nut slot -> Exact tuning post coordinate
+        const pegPos = pegs[sIdx];
+        if (pegPos) {
+          const headStrGeom = new THREE.CylinderGeometry(radius * 0.9, radius * 0.9, 1, 8);
+          const headStrMesh = new THREE.Mesh(headStrGeom, mat);
+          orientCylinderBetween(headStrMesh, nutPos, pegPos);
+          stringsContainer.add(headStrMesh);
+          stringDisposables.push(headStrGeom);
+        }
 
         // Additive amber-gold glow tube fading smoothly along the string
         const glowGeom = new THREE.CylinderGeometry(radius * 3.1, radius * 3.1, 1, 10, 1, true);
@@ -576,7 +638,7 @@ export function HybridNotedropStage({
           mat,
           glow: glowMesh,
           glowMat,
-          startPos,
+          startPos: nutPos,
           endPos: bridgePos,
           unitDir,
         });
@@ -604,6 +666,16 @@ export function HybridNotedropStage({
       if (!tex) {
         tex = createNoteBadgeTexture(fret);
         badgeTextureCache.set(fret, tex);
+      }
+      return tex;
+    };
+
+    const getGhostTex = (fret: number, theme: ResolvedTheme) => {
+      const key = `${fret}_${theme}`;
+      let tex = ghostTextureCache.get(key);
+      if (!tex) {
+        tex = createGhostBadgeTexture(fret, theme);
+        ghostTextureCache.set(key, tex);
       }
       return tex;
     };
@@ -678,13 +750,11 @@ export function HybridNotedropStage({
 
       const p = propsRef.current;
       const stringCount = p.timeline?.stringCount ?? (p.isBassFallback ? 4 : 6);
-      rebuildStrings(stringCount, p.isBassFallback);
+      syncHardwareAndStrings(p.guitarStyle, stringCount, p.isBassFallback);
 
-      let displayTick = p.currentTick;
-      if (p.isPlaying && p.effectiveBpm > 0) {
-        const dtProp = Math.max(0, Math.min(0.28, (nowMs - clockRef.current.lastPropTimeMs) / 1000));
-        displayTick = clockRef.current.lastPropTick + dtProp * ((p.effectiveBpm / 60) * TICKS_PER_BEAT);
-      }
+      const displayTick = playbackClockRef.current
+        ? playbackClockRef.current.sample(nowMs).tick
+        : 0;
 
       const beats = p.timeline?.beats ?? [];
       let activeBeat: SolvedFretboardBeat | undefined;
@@ -694,7 +764,7 @@ export function HybridNotedropStage({
           break;
         }
       }
-      if (!activeBeat && p.currentTick === 0 && beats.length > 0) {
+      if (!activeBeat && displayTick === 0 && beats.length > 0) {
         activeBeat = beats[0];
       }
       const nextBeat = activeBeat
@@ -771,25 +841,81 @@ export function HybridNotedropStage({
         }
       }
 
-      // Update pooled camera-facing amber note pill sprites
+      // Collect visible note markers (Active > Played > earliest Upcoming ghost),
+      // deduplicated by string + fret so overlapping events never fight.
+      const lookaheadTicks = computeNeckLookaheadTicks(p.effectiveBpm, DEFAULT_TICKS_PER_BEAT);
+      const fadeOutTicks = computeNeckFadeOutTicks(p.effectiveBpm, 200, DEFAULT_TICKS_PER_BEAT);
+      const phaseRank: Record<NeckNotePhase, number> = { ACTIVE: 3, PLAYED: 2, UPCOMING: 1 };
+      const markerMap = new Map<
+        string,
+        {
+          stringNumber: number;
+          fret: number;
+          phase: NeckNotePhase;
+          opacity: number;
+          scaleFactor: number;
+        }
+      >();
+
+      for (const beat of beats) {
+        if (beat.endTick < displayTick - fadeOutTicks) continue;
+        if (beat.startTick > displayTick + lookaheadTicks) break;
+        const visual = computeNeckNoteVisualState(
+          displayTick,
+          beat.startTick,
+          beat.endTick,
+          lookaheadTicks,
+          fadeOutTicks
+        );
+        if (!visual || visual.opacity <= 0.015) continue;
+
+        for (const n of beat.notes) {
+          const key = `${n.stringNumber}_${n.fret}`;
+          const prev = markerMap.get(key);
+          if (
+            !prev ||
+            phaseRank[visual.phase] > phaseRank[prev.phase] ||
+            (visual.phase === prev.phase && visual.opacity > prev.opacity)
+          ) {
+            markerMap.set(key, {
+              stringNumber: n.stringNumber,
+              fret: n.fret,
+              phase: visual.phase,
+              opacity: visual.opacity,
+              scaleFactor: visual.scaleFactor,
+            });
+          }
+        }
+      }
+
+      // Render upcoming ghosts behind played fade-outs, and active pills on top
+      const markers = Array.from(markerMap.values()).sort(
+        (a, b) => phaseRank[a.phase] - phaseRank[b.phase]
+      );
+
       for (let i = 0; i < MAX_NOTE_SPRITES; i++) {
         const sprite = noteSprites[i];
-        const note = activeNotes[i];
-        if (!note) {
+        const marker = markers[i];
+        if (!marker) {
           sprite.visible = false;
           continue;
         }
-        const sIdx = Math.max(0, Math.min(stringCount - 1, stringCount - note.stringNumber));
-        const noteZ = computeFretSlotCenterZ(note.fret);
+        const sIdx = Math.max(0, Math.min(stringCount - 1, stringCount - marker.stringNumber));
+        const noteZ = computeFretSlotCenterZ(marker.fret);
         const noteX = computeTaperedStringX(sIdx, stringCount, noteZ);
         const mat = sprite.material as THREE.SpriteMaterial;
-        const tex = getBadgeTex(note.fret);
+        const tex = marker.phase === 'UPCOMING'
+          ? getGhostTex(marker.fret, curTheme)
+          : getBadgeTex(marker.fret);
         if (mat.map !== tex) {
           mat.map = tex;
           mat.needsUpdate = true;
         }
-        sprite.position.set(noteX, 0.145, noteZ);
-        sprite.scale.set(0.64, 0.64, 1);
+        mat.opacity = marker.opacity;
+        sprite.renderOrder = marker.phase === 'ACTIVE' ? 25 : marker.phase === 'PLAYED' ? 22 : 18;
+        const baseScale = marker.phase === 'UPCOMING' ? 0.52 : 0.64;
+        sprite.scale.setScalar(baseScale * marker.scaleFactor);
+        sprite.position.set(noteX, marker.phase === 'ACTIVE' ? 0.15 : 0.135, noteZ);
         sprite.visible = true;
       }
 
@@ -804,9 +930,14 @@ export function HybridNotedropStage({
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      if (currentHardware) {
+        currentHardware.dispose();
+        currentHardware = null;
+      }
       for (const obj of stringDisposables) obj.dispose();
       for (const obj of disposables) obj.dispose();
       badgeTextureCache.forEach((t) => t.dispose());
+      ghostTextureCache.forEach((t) => t.dispose());
       fretLabelCache.forEach((t) => t.dispose());
       renderer.dispose();
     };
@@ -814,7 +945,7 @@ export function HybridNotedropStage({
 
   return (
     <div className="notedrop-stage">
-      {/* Layer 1: Three.js 3D diagonal neck only (no body, no whammy, no full headstock) */}
+      {/* Layer 1: Three.js 3D diagonal guitar (full Acoustic or Electric model) */}
       <canvas ref={canvasRef} className="notedrop-neck-canvas" />
 
       {/* Layer 2: Strictly unrotated (0°) floating horizontal 6-line tab overlay */}
@@ -822,12 +953,34 @@ export function HybridNotedropStage({
         <FloatingHorizontalTabOverlay
           timeline={timeline}
           barRanges={barRanges}
-          currentTick={currentTick}
-          effectiveBpm={effectiveBpm}
+          playbackClockRef={playbackClockRef}
+          clockVersion={clockVersion}
           isPlaying={isPlaying}
           isBassFallback={isBassFallback}
           resolvedTheme={resolvedTheme}
         />
+      )}
+
+      {/* Compact persisted Acoustic | Electric style toggle */}
+      {onGuitarStyleChange && (
+        <div
+          className={`notedrop-style-toggle notedrop-style-toggle--${resolvedTheme}`}
+          role="group"
+          aria-label="Guitar body style"
+        >
+          <button
+            className={`notedrop-style-btn ${guitarStyle === 'ACOUSTIC' ? 'active' : ''}`}
+            onClick={() => onGuitarStyleChange('ACOUSTIC')}
+          >
+            Acoustic
+          </button>
+          <button
+            className={`notedrop-style-btn ${guitarStyle === 'ELECTRIC' ? 'active' : ''}`}
+            onClick={() => onGuitarStyleChange('ELECTRIC')}
+          >
+            Electric
+          </button>
+        </div>
       )}
     </div>
   );

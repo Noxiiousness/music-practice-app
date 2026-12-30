@@ -1,4 +1,5 @@
-import { HelpCircle, RotateCcw, Trash2, WifiOff } from 'lucide-react';
+import { Download, HelpCircle, RotateCcw, Trash2, Upload, WifiOff } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { isWebMidiSupported } from '../engine/WebMidiManager';
 import type {
   AccentPreset,
@@ -17,7 +18,14 @@ import { formatDateDdMmYyyy, formatDurationSeconds } from '../utils/dateFormatte
 interface SettingsPageProps {
   settings: AppSettings;
   sessions: StoredPracticeSession[];
+  scoreCount: number;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onExportLibrary: () => { scoreCount: number; sessionCount: number };
+  onImportLibrary: (jsonText: string) => Promise<{
+    addedScores: number;
+    updatedScores: number;
+    totalSessions: number;
+  }>;
   onClearSessions: () => Promise<void>;
   onResetDefaults: () => Promise<void>;
   onOpenHelp: () => void;
@@ -46,13 +54,38 @@ function ToggleRow({ label, checked, onToggle }: { label: string; checked: boole
 export function SettingsPage({
   settings,
   sessions,
+  scoreCount,
   onUpdateSettings,
+  onExportLibrary,
+  onImportLibrary,
   onClearSessions,
   onResetDefaults,
   onOpenHelp,
   onReplayWelcome,
 }: SettingsPageProps) {
   const midiSupported = isWebMidiSupported();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+
+  const handleExport = () => {
+    const res = onExportLibrary();
+    setBackupStatus(`Exported ${res.scoreCount} song(s) and ${res.sessionCount} session(s) to .json.`);
+  };
+
+  const handleImportFile = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await onImportLibrary(text);
+      setBackupStatus(
+        `Restored backup: ${res.addedScores} added, ${res.updatedScores} updated (${res.totalSessions} total sessions).`
+      );
+    } catch (err) {
+      setBackupStatus(err instanceof Error ? err.message : 'Failed to import backup.');
+    }
+    if (importInputRef.current) importInputRef.current.value = '';
+  };
 
   return (
     <div className="page-scroll">
@@ -252,6 +285,37 @@ export function SettingsPage({
             ))}
           </div>
         </div>
+      </section>
+
+      {/* Library Backup (IndexedDB + localStorage safe across PWA updates) */}
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="page-header">
+          <h3 style={{ color: 'var(--primary)' }}>Library Backup</h3>
+          <span className="badge tabular-nums">{scoreCount} saved</span>
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          Songs and settings are stored in IndexedDB &amp; localStorage — safe across PWA updates. Export a JSON backup anytime to move between devices.
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-tonal" onClick={handleExport}>
+            <Download size={15} /> Export Library
+          </button>
+          <button className="btn btn-outline" onClick={() => importInputRef.current?.click()}>
+            <Upload size={15} /> Import Library
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => void handleImportFile(e.target.files)}
+          />
+        </div>
+        {backupStatus && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            {backupStatus}
+          </div>
+        )}
       </section>
 
       {/* Help & Tutorials */}

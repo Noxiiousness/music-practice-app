@@ -58,7 +58,13 @@ interface AlphaTabStageProps {
   onPlayerStateChanged: (playing: boolean) => void;
   onPlayerFinished: () => void;
   onBarTapped: (barIndex: number) => void;
-  onPositionChanged: (currentMs: number, endMs: number, currentTick: number) => void;
+  onPositionChanged: (
+    currentMs: number,
+    endMs: number,
+    currentTick: number,
+    isSeek?: boolean,
+    originalTempo?: number
+  ) => void;
   onError: (msg: string) => void;
 }
 
@@ -230,16 +236,13 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
         }
       });
       api.playerPositionChanged.on((e) => {
-        callbacksRef.current.onPositionChanged(e.currentTime, e.endTime, e.currentTick);
-      });
-      api.playedBeatChanged.on((beat) => {
-        if (beat) {
-          callbacksRef.current.onPositionChanged(
-            api.timePosition,
-            0,
-            beat.absolutePlaybackStart
-          );
-        }
+        callbacksRef.current.onPositionChanged(
+          e.currentTime,
+          e.endTime,
+          e.currentTick,
+          e.isSeek,
+          e.originalTempo
+        );
       });
       api.error.on((err) => {
         callbacksRef.current.onError(err instanceof Error ? err.message : String(err));

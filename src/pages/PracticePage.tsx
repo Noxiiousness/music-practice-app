@@ -46,6 +46,7 @@ import {
 import { WaitModeController } from '../engine/WaitModeController';
 import { playMetronomeClick, WebAudioInputManager } from '../engine/WebAudioInputManager';
 import { isWebMidiSupported, WebMidiManager } from '../engine/WebMidiManager';
+import { PlaybackClock } from '../music/playbackClock';
 import { midiNoteName } from '../music/playAlongExtractor';
 import {
   ALL_DRUM_LANES,
@@ -105,6 +106,8 @@ export function PracticePage({
   const abLoopRef = useRef(new AbLoopTrainerController());
   const countInTimerRef = useRef<number | null>(null);
   const prevTickRef = useRef(0);
+  const playbackClockRef = useRef(new PlaybackClock());
+  const lastDisplaySecRef = useRef(-1);
 
   const [tracks, setTracks] = useState<AlphaTabTrackInfo[]>([]);
   const [barRanges, setBarRanges] = useState<BarTickRange[]>([]);
@@ -117,6 +120,7 @@ export function PracticePage({
   const [isPlayerReady, setIsPlayerReady] = useState(false);
   const [currentMs, setCurrentMs] = useState(0);
   const [currentTick, setCurrentTick] = useState(0);
+  const [clockVersion, setClockVersion] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTracksModal, setShowTracksModal] = useState(false);
   const [showControlsModal, setShowControlsModal] = useState(false);
@@ -203,6 +207,14 @@ export function PracticePage({
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    playbackClockRef.current.setPlaying(isPlaying, performance.now());
+  }, [isPlaying]);
+
+  useEffect(() => {
+    playbackClockRef.current.setTempo(playbackSpeed, baseBpm, performance.now());
+  }, [playbackSpeed, baseBpm]);
 
   const resolvedTheme: ResolvedTheme =
     settings.themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : settings.themeMode;
@@ -527,13 +539,38 @@ export function PracticePage({
           setTimelines(info.timelines);
           setActiveTrackIndex(0);
           setErrorMsg(null);
+          playbackClockRef.current.setTempo(playbackSpeed, info.bpm, performance.now());
+          playbackClockRef.current.snapTo(0, 0, performance.now());
+          lastDisplaySecRef.current = 0;
+          setCurrentMs(0);
+          setCurrentTick(0);
+          setClockVersion((v) => v + 1);
         }}
         onPlayerReady={setIsPlayerReady}
         onPlayerStateChanged={setIsPlaying}
         onPlayerFinished={() => void handleScoreFinished()}
         onBarTapped={handleBarTapped}
-        onPositionChanged={(ms, _end, tick) => {
-          if (ms > 0) setCurrentMs(ms);
+        onPositionChanged={(ms, _end, tick, isSeek, originalTempo) => {
+          const perfNow = performance.now();
+          const safeTempo = typeof originalTempo === 'number' && originalTempo > 20 ? originalTempo : baseBpm;
+          playbackClockRef.current.syncAuthoritative({
+            songTimeMs: Math.max(0, ms),
+            songTick: Math.max(0, tick),
+            perfNowMs: perfNow,
+            playbackSpeed,
+            baseBpm: safeTempo,
+            isSeek,
+          });
+
+          // Only re-render topbar timer once per second (or on explicit seek)
+          if (ms >= 0) {
+            const sec = Math.floor(ms / 1000);
+            if (isSeek || sec !== lastDisplaySecRef.current) {
+              lastDisplaySecRef.current = sec;
+              setCurrentMs(ms);
+            }
+          }
+
           if (tick >= 0) {
             // Detect A-B loop wrap-around for auto speed trainer
             if (practiceMode === 'AB_LOOP' && abLoopTickRange && prevTickRef.current > abLoopTickRange[0] + 240 && tick < prevTickRef.current - 240) {
@@ -548,9 +585,20 @@ export function PracticePage({
               if (res.didBumpSpeed && !settings.showGhostHand && !settings.showFingerNumbers) {
                 void onUnlockSkillAchievement('ghost_buster', 1);
               }
+              playbackClockRef.current.snapTo(Math.max(0, ms), tick, perfNow);
+              setClockVersion((v) => v + 1);
             }
             prevTickRef.current = tick;
-            setCurrentTick(tick);
+            liveRef.current.currentTick = tick;
+
+            // Guitar/Bass Three.js & Floating Tab Strip read playbackClockRef directly in rAF;
+            // only bump React state on explicit seeks or for non-fretboard visualizers (Piano/Drums).
+            if (isSeek) {
+              setClockVersion((v) => v + 1);
+              setCurrentTick(tick);
+            } else if (activeCategory !== 'GUITAR' && activeCategory !== 'BASS') {
+              setCurrentTick(tick);
+            }
 
             if (practiceMode === 'ARCADE' && isPlaying && (isMicListening || isMidiConnected)) {
               const missed = arcadeRef.current.sweepMissedTargets(tick, effectiveBpm, hitWindow);
@@ -576,10 +624,14 @@ export function PracticePage({
         timeline={activeTimeline}
         barRanges={barRanges}
         currentTick={currentTick}
+        playbackClockRef={playbackClockRef}
+        clockVersion={clockVersion}
         effectiveBpm={effectiveBpm}
         isPlaying={isPlaying}
         showTabOverlay={isNotedropHybrid && settings.showTablature}
         resolvedTheme={resolvedTheme}
+        guitarStyle={settings.guitarStyle}
+        onGuitarStyleChange={(guitarStyle) => onUpdateSettings({ guitarStyle })}
         pianoSplitMode={settings.pianoSplitMode}
         pianoKeyCount={settings.pianoKeyCount}
         showPianoFallingNotes={settings.showPianoFallingNotes}
@@ -773,7 +825,15 @@ export function PracticePage({
               {isPlaying ? <Pause size={18} /> : <Play size={18} />}
               {isPlaying ? 'Pause' : isPlayerReady ? 'Play' : 'Loading...'}
             </button>
-            <button className="icon-btn" aria-label="Stop" disabled={!score} onClick={() => { cancelCountIn(); stageRef.current?.stop(); }}>
+            <button className="icon-btn" aria-label="Stop" disabled={!score} onClick={() => {
+              cancelCountIn();
+              stageRef.current?.stop();
+              playbackClockRef.current.snapTo(0, 0, performance.now());
+              lastDisplaySecRef.current = 0;
+              setCurrentMs(0);
+              setCurrentTick(0);
+              setClockVersion((v) => v + 1);
+            }}>
               <Square size={18} />
             </button>
             <button className={`chip ${isLooping ? 'active' : ''}`} onClick={() => setIsLooping((v) => !v)}>

@@ -7,6 +7,7 @@ export type PianoSplitMode = 'BOTH' | 'LEFT_ONLY' | 'RIGHT_ONLY';
 export type PianoKeyCount = 25 | 49 | 61 | 88;
 export type ScrollingLayout = 'PAGE' | 'HORIZONTAL';
 export type PracticeLayoutMode = 'STANDARD' | 'HYBRID';
+export type GuitarStyle = 'ELECTRIC' | 'ACOUSTIC';
 export type PreferredInputSource = 'MICROPHONE' | 'USB_MIDI';
 export type HitWindowId = 'STRICT' | 'NORMAL' | 'RELAXED';
 
@@ -100,6 +101,7 @@ export interface AppSettings {
   showVisualizerPanel: boolean;
   isFretboardPerspective: boolean;
   fretboardZoom: number;
+  guitarStyle: GuitarStyle;
   drumLookaheadBeats: number;
 
   // Audio & Input
@@ -157,6 +159,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showVisualizerPanel: true,
   isFretboardPerspective: true,
   fretboardZoom: 1.0,
+  guitarStyle: 'ELECTRIC',
   drumLookaheadBeats: 4,
 
   preferredInputSource: 'MICROPHONE',
@@ -296,15 +299,71 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   await db.put('kv', settings, 'settings');
 }
 
+export function normalizeStoredScore(raw: Partial<StoredScore> & { id: string }): StoredScore {
+  const fallbackInst: InstrumentType =
+    raw.instrument === 'PIANO' || raw.instrument === 'DRUMS' ? raw.instrument : 'GUITAR';
+  const instruments = Array.isArray(raw.instruments) && raw.instruments.length > 0
+    ? raw.instruments.filter((i): i is InstrumentType => i === 'GUITAR' || i === 'PIANO' || i === 'DRUMS')
+    : [fallbackInst];
+
+  return {
+    id: String(raw.id),
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'Untitled Score',
+    artist: typeof raw.artist === 'string' ? raw.artist : 'Unknown Artist',
+    instrument: fallbackInst,
+    instruments: instruments.length > 0 ? instruments : [fallbackInst],
+    trackCount: typeof raw.trackCount === 'number' && raw.trackCount > 0 ? raw.trackCount : 1,
+    bpm: typeof raw.bpm === 'number' && raw.bpm > 0 ? raw.bpm : 100,
+    fileFormat: typeof raw.fileFormat === 'string' && raw.fileFormat.trim() ? raw.fileFormat : 'GP',
+    isFavorite: Boolean(raw.isFavorite),
+    importedAtEpochMs: typeof raw.importedAtEpochMs === 'number' ? raw.importedAtEpochMs : Date.now(),
+    lastPracticedAtEpochMs: typeof raw.lastPracticedAtEpochMs === 'number' ? raw.lastPracticedAtEpochMs : null,
+    fileBytes: raw.fileBytes instanceof ArrayBuffer ? raw.fileBytes : null,
+    alphaTex: typeof raw.alphaTex === 'string' ? raw.alphaTex : null,
+  };
+}
+
+export function normalizeStoredSession(raw: Partial<StoredPracticeSession> & { id: string }): StoredPracticeSession {
+  const inst: InstrumentType =
+    raw.instrument === 'PIANO' || raw.instrument === 'DRUMS' ? raw.instrument : 'GUITAR';
+  return {
+    id: String(raw.id),
+    songId: typeof raw.songId === 'string' ? raw.songId : null,
+    songTitle: typeof raw.songTitle === 'string' && raw.songTitle.trim() ? raw.songTitle : 'Practice Session',
+    instrument: inst,
+    practicedAtEpochMs: typeof raw.practicedAtEpochMs === 'number' ? raw.practicedAtEpochMs : Date.now(),
+    durationSeconds: typeof raw.durationSeconds === 'number' && raw.durationSeconds >= 0 ? raw.durationSeconds : 0,
+    targetBpm: typeof raw.targetBpm === 'number' && raw.targetBpm > 0 ? raw.targetBpm : 100,
+    accuracyPercent: typeof raw.accuracyPercent === 'number' ? raw.accuracyPercent : 0,
+    perfectCount: typeof raw.perfectCount === 'number' ? raw.perfectCount : undefined,
+    goodCount: typeof raw.goodCount === 'number' ? raw.goodCount : undefined,
+    missCount: typeof raw.missCount === 'number' ? raw.missCount : undefined,
+    maxCombo: typeof raw.maxCombo === 'number' ? raw.maxCombo : undefined,
+    barHeatmapData: typeof raw.barHeatmapData === 'string' ? raw.barHeatmapData : undefined,
+  };
+}
+
 export async function getAllScores(): Promise<StoredScore[]> {
   const db = await getDb();
   const all = await db.getAll('scores');
-  return all.sort((a, b) => b.importedAtEpochMs - a.importedAtEpochMs);
+  return all
+    .map((s) => normalizeStoredScore(s))
+    .sort((a, b) => b.importedAtEpochMs - a.importedAtEpochMs);
 }
 
 export async function putScore(score: StoredScore): Promise<void> {
   const db = await getDb();
-  await db.put('scores', score);
+  await db.put('scores', normalizeStoredScore(score));
+}
+
+export async function putScores(items: StoredScore[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('scores', 'readwrite');
+  for (const item of items) {
+    void tx.store.put(normalizeStoredScore(item));
+  }
+  await tx.done;
 }
 
 export async function deleteScore(id: string): Promise<void> {
@@ -315,12 +374,24 @@ export async function deleteScore(id: string): Promise<void> {
 export async function getAllSessions(): Promise<StoredPracticeSession[]> {
   const db = await getDb();
   const all = await db.getAll('sessions');
-  return all.sort((a, b) => b.practicedAtEpochMs - a.practicedAtEpochMs);
+  return all
+    .map((s) => normalizeStoredSession(s))
+    .sort((a, b) => b.practicedAtEpochMs - a.practicedAtEpochMs);
 }
 
 export async function addSession(session: StoredPracticeSession): Promise<void> {
   const db = await getDb();
-  await db.put('sessions', session);
+  await db.put('sessions', normalizeStoredSession(session));
+}
+
+export async function putSessions(items: StoredPracticeSession[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('sessions', 'readwrite');
+  for (const item of items) {
+    void tx.store.put(normalizeStoredSession(item));
+  }
+  await tx.done;
 }
 
 export async function clearSessions(): Promise<void> {
@@ -338,6 +409,16 @@ export async function putDrillStat(stat: DrillItemStatRecord): Promise<void> {
   await db.put('drillStats', stat);
 }
 
+export async function putDrillStats(items: DrillItemStatRecord[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('drillStats', 'readwrite');
+  for (const item of items) {
+    void tx.store.put(item);
+  }
+  await tx.done;
+}
+
 export async function getAllCheckpoints(): Promise<TestCheckpointRecord[]> {
   const db = await getDb();
   return db.getAll('checkpoints');
@@ -348,6 +429,16 @@ export async function putCheckpoint(cp: TestCheckpointRecord): Promise<void> {
   await db.put('checkpoints', cp);
 }
 
+export async function putCheckpoints(items: TestCheckpointRecord[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('checkpoints', 'readwrite');
+  for (const item of items) {
+    void tx.store.put(item);
+  }
+  await tx.done;
+}
+
 export async function getAllChallengeRecords(): Promise<ChallengeRecord[]> {
   const db = await getDb();
   return db.getAll('challenges');
@@ -356,6 +447,16 @@ export async function getAllChallengeRecords(): Promise<ChallengeRecord[]> {
 export async function putChallengeRecord(record: ChallengeRecord): Promise<void> {
   const db = await getDb();
   await db.put('challenges', record);
+}
+
+export async function putChallengeRecords(items: ChallengeRecord[]): Promise<void> {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('challenges', 'readwrite');
+  for (const item of items) {
+    void tx.store.put(item);
+  }
+  await tx.done;
 }
 
 export async function getAllAchievements(): Promise<AchievementRecord[]> {
