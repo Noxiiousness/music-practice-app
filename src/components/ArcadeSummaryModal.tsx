@@ -1,32 +1,117 @@
-import { Repeat, X } from 'lucide-react';
+import { Image, Link2, Repeat, X } from 'lucide-react';
+import { useState } from 'react';
 import { barAccuracyPercent, type ArcadeSessionSummary } from '../engine/practiceModels';
+import {
+  shareChallengeLink,
+  shareOrDownloadPngCard,
+  type ChallengeMode,
+} from '../social/challengeShare';
+import type { InstrumentThemeId } from '../styles/instrumentThemes';
 import { formatDateDdMmYyyy } from '../utils/dateFormatter';
 
 interface ArcadeSummaryModalProps {
   summary: ArcadeSessionSummary;
+  instrumentLabel: string;
+  playbackSpeed: number;
+  barStart?: number;
+  barEnd?: number;
+  mode?: ChallengeMode;
+  challengerName: string;
+  accentPreset: InstrumentThemeId | string;
+  onSocialShare?: () => void;
   onPracticeBar: (barNumber: number) => void;
   onClose: () => void;
 }
 
 export function ArcadeSummaryModal({
   summary,
+  instrumentLabel,
+  playbackSpeed,
+  barStart,
+  barEnd,
+  mode = 'ARCADE',
+  challengerName,
+  accentPreset,
+  onSocialShare,
   onPracticeBar,
   onClose,
 }: ArcadeSummaryModalProps) {
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
   const accuracyColor = summary.accuracyPercent >= 90
     ? 'var(--success)'
     : summary.accuracyPercent >= 70
       ? 'var(--warning)'
       : 'var(--error)';
 
+  const effectiveBarStart = Math.max(1, barStart ?? (summary.barHeatmap[0]?.barNumber ?? 1));
+  const effectiveBarEnd = Math.max(
+    effectiveBarStart,
+    barEnd ?? (summary.barHeatmap[summary.barHeatmap.length - 1]?.barNumber ?? effectiveBarStart)
+  );
+  const dateStr = formatDateDdMmYyyy(summary.practicedAtEpochMillis);
+  const barRangeLabel = effectiveBarStart === effectiveBarEnd
+    ? `Bar ${effectiveBarStart}`
+    : `Bars ${effectiveBarStart}–${effectiveBarEnd}`;
+
+  const flashStatus = (msg: string) => {
+    setShareStatus(msg);
+    window.setTimeout(() => setShareStatus(null), 2600);
+  };
+
+  const handleChallengeFriend = async () => {
+    const res = await shareChallengeLink({
+      mode,
+      songTitle: summary.songTitle,
+      instrument: instrumentLabel,
+      barStart: effectiveBarStart,
+      barEnd: effectiveBarEnd,
+      speed: playbackSpeed,
+      accuracy: Math.round(summary.accuracyPercent),
+      maxCombo: summary.maxCombo,
+      challengerName,
+      date: dateStr,
+    });
+    if (res === 'copied') {
+      onSocialShare?.();
+      flashStatus('Challenge link copied to clipboard!');
+    } else if (res === 'shared') {
+      onSocialShare?.();
+      flashStatus('Challenge shared!');
+    }
+  };
+
+  const handleShareScoreCard = async () => {
+    const res = await shareOrDownloadPngCard(
+      {
+        title: summary.songTitle,
+        instrumentLabel,
+        accuracyPercent: summary.accuracyPercent,
+        maxCombo: summary.maxCombo,
+        speed: playbackSpeed,
+        date: dateStr,
+        challengerName,
+        mode,
+        barRangeLabel,
+      },
+      accentPreset
+    );
+    if (res === 'downloaded') {
+      onSocialShare?.();
+      flashStatus('Score card PNG downloaded!');
+    } else if (res === 'shared') {
+      onSocialShare?.();
+      flashStatus('Score card shared!');
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="page-header">
           <div>
-            <h3>Arcade Summary</h3>
+            <h3>{mode === 'BOSS_BAR' ? 'Boss Bar Summary' : 'Arcade Summary'}</h3>
             <div className="tabular-nums" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              {summary.songTitle} • {formatDateDdMmYyyy(summary.practicedAtEpochMillis)}
+              {summary.songTitle} • {barRangeLabel} • {playbackSpeed.toFixed(1)}x • {dateStr}
             </div>
           </div>
           <button className="icon-btn" aria-label="Close" onClick={onClose}>
@@ -86,6 +171,21 @@ export function ArcadeSummaryModal({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <button className="btn btn-tonal" onClick={() => void handleChallengeFriend()}>
+            <Link2 size={15} /> Challenge a Friend
+          </button>
+          <button className="btn btn-outline" onClick={() => void handleShareScoreCard()}>
+            <Image size={15} /> Share Score Card
+          </button>
+        </div>
+
+        {shareStatus && (
+          <div className="badge" style={{ alignSelf: 'center', background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
+            {shareStatus}
           </div>
         )}
 

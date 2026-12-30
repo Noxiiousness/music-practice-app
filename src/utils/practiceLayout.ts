@@ -87,6 +87,10 @@ export function resolvePracticeNotationConfig(params: {
   let staveProfile: StaveProfileKey;
   if (activeCategory === 'DRUMS') {
     staveProfile = 'SCORE';
+  } else if (activeCategory === 'VIOLIN' && isHybrid && showSheetMusic) {
+    // Keep Treble Clef standard notation crisp above the 3D violin fingerboard
+    // while the floating E-A-D-G tab strip overlays the neck when Easy Tab is on.
+    staveProfile = 'SCORE';
   } else if (showSheetMusic && showTablature) {
     staveProfile = 'SCORE_TAB';
   } else if (showSheetMusic) {

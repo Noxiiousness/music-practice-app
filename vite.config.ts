@@ -12,9 +12,9 @@ export default defineConfig({
       registerType: 'prompt',
       includeAssets: ['icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
       manifest: {
-        name: 'Music Practice',
-        short_name: 'Music Practice',
-        description: 'Offline-first multi-instrument practice app for Guitar, Piano, and Drums.',
+        name: 'MADDS — Music Anywhere, Daily Drills & Songs',
+        short_name: 'MADDS',
+        description: 'Offline-first multi-instrument practice app — Daily Drills & Songs. Built for Maddisyn.',
         start_url: './',
         scope: './',
         display: 'standalone',

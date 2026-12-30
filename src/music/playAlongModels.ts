@@ -1,4 +1,4 @@
-export type Finger = 0 | 1 | 2 | 3 | 4; // 0=Open, 1=Index, 2=Middle, 3=Ring, 4=Pinky
+export type Finger = 0 | 1 | 2 | 3 | 4 | 5; // 0=Open, 1=Index, 2=Middle, 3=Ring, 4=Pinky, 5=Thumb
 
 export const FINGER_LABELS: Record<Finger, string> = {
   0: 'Open',
@@ -6,6 +6,7 @@ export const FINGER_LABELS: Record<Finger, string> = {
   2: 'Middle',
   3: 'Ring',
   4: 'Pinky',
+  5: 'Thumb',
 };
 
 export const FINGER_COLORS: Record<Finger, string> = {
@@ -14,7 +15,21 @@ export const FINGER_COLORS: Record<Finger, string> = {
   2: '#22C55E',
   3: '#F97316',
   4: '#A855F7',
+  5: '#14B8A6',
 };
+
+export const DEFAULT_ACTIVE_AMBER = '#f5a623';
+
+export function formatFingerBadge(finger: Finger): string {
+  if (finger === 5) return 'T';
+  if (finger >= 1 && finger <= 4) return String(finger);
+  return '';
+}
+
+export function resolveActiveNoteColor(finger: Finger, colorCodeFingers: boolean): string {
+  if (!colorCodeFingers || finger === 0) return DEFAULT_ACTIVE_AMBER;
+  return FINGER_COLORS[finger] ?? DEFAULT_ACTIVE_AMBER;
+}
 
 export type NoteTechnique = 'NONE' | 'SLIDE' | 'HAMMER_ON' | 'PULL_OFF' | 'BEND';
 
@@ -111,12 +126,45 @@ export interface DrumTrackTimeline {
   hits: DrumHitEvent[];
 }
 
-export type TrackCategory = 'GUITAR' | 'BASS' | 'PIANO' | 'DRUMS' | 'OTHER';
+export interface HarmonicaNoteEvent {
+  startTick: number;
+  endTick: number;
+  midiNote: number;
+}
+
+export interface HarmonicaTrackTimeline {
+  notes: HarmonicaNoteEvent[];
+}
+
+export interface VocalsNoteEvent {
+  startTick: number;
+  endTick: number;
+  midiNote: number;
+}
+
+export interface VocalsTrackTimeline {
+  notes: VocalsNoteEvent[];
+}
+
+export type TrackCategory =
+  | 'GUITAR'
+  | 'BASS'
+  | 'UKULELE'
+  | 'VIOLIN'
+  | 'MANDOLIN'
+  | 'HARMONICA'
+  | 'VOCALS'
+  | 'PIANO'
+  | 'DRUMS'
+  | 'OTHER';
+export type FretboardInstrumentProfile = 'GUITAR' | 'BASS' | 'UKULELE' | 'VIOLIN' | 'MANDOLIN';
 
 export interface TrackPlayAlongTimeline {
   trackIndex: number;
   category: TrackCategory;
   fretboard?: FretboardTrackTimeline;
+  harmonica?: HarmonicaTrackTimeline;
+  vocals?: VocalsTrackTimeline;
   piano?: PianoTrackTimeline;
   drums?: DrumTrackTimeline;
 }

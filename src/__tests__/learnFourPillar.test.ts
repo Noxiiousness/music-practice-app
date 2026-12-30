@@ -12,6 +12,7 @@ import {
   CheckpointRules,
   SpacedRepetitionEngine,
   StreakEngine,
+  WarmUpStreakEngine,
   XpTierEngine,
 } from '../learn/learnEngines';
 import type { DrillItemStatRecord, StoredPracticeSession } from '../storage/db';
@@ -119,5 +120,120 @@ describe('Checkpoints, Achievements & Boss Bar', () => {
       expect(testQs).toHaveLength(20);
     }
     expect(generateChallengeQueue(60)).toHaveLength(60);
+  });
+
+  it('migrates legacy achievements non-destructively and evaluates Bronze/Silver/Gold + new badges', () => {
+    const catalog = AchievementCatalog.defaultCatalog();
+    expect(catalog.length).toBe(40);
+
+    const multi = catalog.find((a) => a.id === ACHIEVEMENT_IDS.MULTI_INSTRUMENTALIST)!;
+    const poly = catalog.find((a) => a.id === ACHIEVEMENT_IDS.POLYMATH_ORCHESTRA)!;
+    const full = catalog.find((a) => a.id === ACHIEVEMENT_IDS.FULL_BAND_MASTER)!;
+    expect(multi.tier).toBe('BRONZE');
+    expect(multi.targetValue).toBe(3);
+    expect(poly.tier).toBe('SILVER');
+    expect(poly.targetValue).toBe(5);
+    expect(full.tier).toBe('GOLD');
+    expect(full.targetValue).toBe(9);
+
+    const nav = catalog.find((a) => a.id === ACHIEVEMENT_IDS.GHOST_BUSTER)!;
+    expect(nav.title).toBe('Fretboard Navigator');
+
+    // Legacy user had First Chord & Ghost Buster unlocked; new IDs must default to locked (0)
+    const legacySaved = [
+      { id: ACHIEVEMENT_IDS.FIRST_CHORD, title: 'First Chord', description: 'Old', category: 'MILESTONE' as const, targetValue: 1, currentValue: 1, unlockedAtEpochMs: 12345 },
+      { id: ACHIEVEMENT_IDS.GHOST_BUSTER, title: 'Ghost Buster', description: 'Old', category: 'SKILL' as const, targetValue: 1, currentValue: 1, unlockedAtEpochMs: 67890 },
+    ];
+    const { merged, addedOrUpdated } = AchievementCatalog.mergeWithCatalog(legacySaved);
+    expect(merged.length).toBe(40);
+    expect(addedOrUpdated.length).toBeGreaterThanOrEqual(38);
+    expect(merged.find((a) => a.id === ACHIEVEMENT_IDS.FIRST_CHORD)?.unlockedAtEpochMs).toBe(12345);
+    expect(merged.find((a) => a.id === ACHIEVEMENT_IDS.GHOST_BUSTER)).toMatchObject({
+      title: 'Fretboard Navigator',
+      currentValue: 1,
+      unlockedAtEpochMs: 67890,
+    });
+    for (const newId of [
+      ACHIEVEMENT_IDS.FIRST_SHAPES,
+      ACHIEVEMENT_IDS.SKILL_BUILDER,
+      ACHIEVEMENT_IDS.CROSS_TRAINER,
+      ACHIEVEMENT_IDS.NO_WEAK_SPOTS,
+      ACHIEVEMENT_IDS.WARMUP_ROUTINE,
+      ACHIEVEMENT_IDS.FRIENDLY_RIVALRY,
+      ACHIEVEMENT_IDS.CHALLENGER_ACCEPTED,
+      ACHIEVEMENT_IDS.HOME_CROWD,
+    ]) {
+      expect(merged.find((a) => a.id === newId)).toMatchObject({
+        currentValue: 0,
+        unlockedAtEpochMs: null,
+      });
+    }
+    expect(merged.find((a) => a.id === ACHIEVEMENT_IDS.BLUES_HARP)).toMatchObject({
+      currentValue: 0,
+      targetValue: 20,
+      unlockedAtEpochMs: null,
+    });
+    expect(merged.find((a) => a.id === ACHIEVEMENT_IDS.FOLDER_PRO)).toMatchObject({
+      currentValue: 0,
+      targetValue: 3,
+      unlockedAtEpochMs: null,
+    });
+
+    // Multi-instrument minute counts
+    const mkSes = (instrument: StoredPracticeSession['instrument'], mins: number, i: number): StoredPracticeSession => ({
+      id: `ms-${i}`, songId: null, songTitle: 'S', instrument, practicedAtEpochMs: i, durationSeconds: mins * 60, targetBpm: 100, accuracyPercent: 90,
+    });
+    const sessions: StoredPracticeSession[] = [
+      mkSes('GUITAR', 16, 1),
+      mkSes('BASS', 15, 2),
+      mkSes('UKULELE', 15, 3),
+      mkSes('VIOLIN', 15, 4),
+      mkSes('MANDOLIN', 15, 5),
+      mkSes('PIANO', 10, 6),
+      mkSes('DRUMS', 10, 7),
+      mkSes('HARMONICA', 10, 8),
+      mkSes('VOCALS', 10, 9),
+    ];
+    expect(AchievementCatalog.countInstrumentsAtMinutes(sessions, 15)).toBe(5);
+    expect(AchievementCatalog.countInstrumentsAtMinutes(sessions, 10)).toBe(9);
+
+    // Threshold checks
+    const bluesHarp = catalog.find((a) => a.id === ACHIEVEMENT_IDS.BLUES_HARP)!;
+    expect(AchievementCatalog.evaluateProgress(bluesHarp, 19, 500).unlockedAtEpochMs).toBeNull();
+    expect(AchievementCatalog.evaluateProgress(bluesHarp, 20, 600).unlockedAtEpochMs).toBe(600);
+
+    const folderPro = catalog.find((a) => a.id === ACHIEVEMENT_IDS.FOLDER_PRO)!;
+    expect(AchievementCatalog.evaluateProgress(folderPro, 2, 500).unlockedAtEpochMs).toBeNull();
+    expect(AchievementCatalog.evaluateProgress(folderPro, 3, 600).unlockedAtEpochMs).toBe(600);
+
+    // Instrument skill drill progress (First Shapes, Skill Builder, Cross-Trainer)
+    const skillProg = AchievementCatalog.evaluateSkillDrillProgress({
+      GUITAR: ['guitar_open_chords', 'guitar_fretboard_finder', 'guitar_single_string_run', 'guitar_open_chords'],
+      BASS: ['bass_root_fifth_octave'],
+      VOCALS: ['vocals_sustained_hold'],
+    });
+    expect(skillProg.totalCompleted).toBe(5);
+    expect(skillProg.maxDrillsOnSingleInstrument).toBe(3);
+    expect(skillProg.distinctInstrumentsWithDrills).toBe(3);
+
+    // Warm-Up 3-day consecutive streak
+    let w = WarmUpStreakEngine.applyWarmUpCompletion(0, 0, 100);
+    expect(w.warmupStreakDays).toBe(1);
+    w = WarmUpStreakEngine.applyWarmUpCompletion(w.warmupStreakDays, w.lastWarmupEpochDay, 100); // same day
+    expect(w.warmupStreakDays).toBe(1);
+    w = WarmUpStreakEngine.applyWarmUpCompletion(w.warmupStreakDays, w.lastWarmupEpochDay, 101);
+    expect(w.warmupStreakDays).toBe(2);
+    w = WarmUpStreakEngine.applyWarmUpCompletion(w.warmupStreakDays, w.lastWarmupEpochDay, 102);
+    expect(w.warmupStreakDays).toBe(3);
+    w = WarmUpStreakEngine.applyWarmUpCompletion(w.warmupStreakDays, w.lastWarmupEpochDay, 105); // gap resets
+    expect(w.warmupStreakDays).toBe(1);
+
+    // Home Crowd active profiles (legacy undefined -> 'default' + 'dad' = 2)
+    expect(
+      AchievementCatalog.countActiveProfiles([
+        mkSes('GUITAR', 5, 1),
+        { ...mkSes('PIANO', 5, 2), profileId: 'dad' },
+      ])
+    ).toBe(2);
   });
 });

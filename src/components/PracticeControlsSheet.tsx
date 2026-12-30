@@ -1,5 +1,6 @@
 import { Minus, Plus, SkipForward, X } from 'lucide-react';
 import { HIT_WINDOWS, type HitWindowConfig, type PracticeMode } from '../engine/practiceModels';
+import { HARMONICA_KEYS } from '../music/harmonicaMapping';
 import {
   ALL_DRUM_LANES,
   DRUM_LANE_META,
@@ -11,11 +12,13 @@ import {
 } from '../music/playAlongModels';
 import type {
   AppSettings,
+  BassStringCount,
   GuitarStyle,
   PianoKeyCount,
   PianoSplitMode,
   PracticeLayoutMode,
   ScrollingLayout,
+  UkuleleTuningMode,
 } from '../storage/db';
 
 interface PracticeControlsSheetProps {
@@ -36,6 +39,8 @@ interface PracticeControlsSheetProps {
   playbackSpeed: number;
   baseBpm: number;
   settings: AppSettings;
+  bassStringCount?: BassStringCount;
+  onBassStringCountChange?: (count: BassStringCount) => void;
   enabledDrumLanes: DrumLane[];
   onSelectPracticeMode: (mode: PracticeMode) => void;
   onSetHitWindow: (preset: HitWindowConfig) => void;
@@ -70,6 +75,8 @@ export function PracticeControlsSheet({
   playbackSpeed,
   baseBpm,
   settings,
+  bassStringCount,
+  onBassStringCountChange,
   enabledDrumLanes,
   onSelectPracticeMode,
   onSetHitWindow,
@@ -296,23 +303,77 @@ export function PracticeControlsSheet({
         </div>
 
         {/* Instrument-Specific Visualizer Controls */}
-        {(activeCategory === 'GUITAR' || activeCategory === 'BASS') && (
+        {(activeCategory === 'GUITAR' || activeCategory === 'BASS' || activeCategory === 'UKULELE' || activeCategory === 'VIOLIN' || activeCategory === 'MANDOLIN') && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--outline-variant)' }}>
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Guitar 3D Model & Visualizer</div>
-            <div className="chip-row">
-              {([
-                { id: 'ELECTRIC', label: 'Electric' },
-                { id: 'ACOUSTIC', label: 'Acoustic' },
-              ] as Array<{ id: GuitarStyle; label: string }>).map((opt) => (
-                <button
-                  key={opt.id}
-                  className={`chip ${settings.guitarStyle === opt.id ? 'active' : ''}`}
-                  onClick={() => onUpdateSettings({ guitarStyle: opt.id })}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>
+              {activeCategory === 'VIOLIN'
+                ? 'Violin 3D Model & Visualizer'
+                : activeCategory === 'MANDOLIN'
+                  ? 'Mandolin 3D Model & Visualizer'
+                  : activeCategory === 'UKULELE'
+                    ? 'Ukulele 3D Model & Visualizer'
+                    : activeCategory === 'BASS'
+                      ? 'Bass 3D Model & Visualizer'
+                      : 'Guitar 3D Model & Visualizer'}
             </div>
+            {activeCategory === 'MANDOLIN' ? null : activeCategory === 'VIOLIN' ? (
+              <div className="chip-row">
+                <button
+                  className={`chip ${settings.showViolinFingerTapes ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ showViolinFingerTapes: !settings.showViolinFingerTapes })}
+                >
+                  Beginner Finger Tapes
+                </button>
+              </div>
+            ) : activeCategory === 'UKULELE' ? (
+              <div className="chip-row">
+                {([
+                  { id: 'HIGH_G', label: 'High-G (G4)' },
+                  { id: 'LOW_G', label: 'Low-G (G3)' },
+                ] as Array<{ id: UkuleleTuningMode; label: string }>).map((opt) => (
+                  <button
+                    key={opt.id}
+                    className={`chip ${settings.ukuleleTuningMode === opt.id ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ ukuleleTuningMode: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            ) : activeCategory === 'BASS' ? (
+              <div className="chip-row">
+                {([
+                  { id: 4, label: '4-String (E–A–D–G)' },
+                  { id: 5, label: '5-String (B–E–A–D–G)' },
+                ] as Array<{ id: BassStringCount; label: string }>).map((opt) => (
+                  <button
+                    key={opt.id}
+                    className={`chip ${(bassStringCount ?? settings.bassStringCount) === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      if (onBassStringCountChange) onBassStringCountChange(opt.id);
+                      else onUpdateSettings({ bassStringCount: opt.id });
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="chip-row">
+                {([
+                  { id: 'ELECTRIC', label: 'Electric' },
+                  { id: 'ACOUSTIC', label: 'Acoustic' },
+                ] as Array<{ id: GuitarStyle; label: string }>).map((opt) => (
+                  <button
+                    key={opt.id}
+                    className={`chip ${settings.guitarStyle === opt.id ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ guitarStyle: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="chip-row">
               <button
                 className={`chip ${settings.isFretboardPerspective ? 'active' : ''}`}
@@ -338,7 +399,53 @@ export function PracticeControlsSheet({
               >
                 Color Fingers
               </button>
+              <button
+                className={`chip ${settings.showUpcomingNotes ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ showUpcomingNotes: !settings.showUpcomingNotes })}
+              >
+                Upcoming Fade-In
+              </button>
+              <button
+                className={`chip ${settings.showNextNoteGuide ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ showNextNoteGuide: !settings.showNextNoteGuide })}
+              >
+                Next-Note Guide
+              </button>
             </div>
+            {settings.showUpcomingNotes && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div>
+                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 2 }}>
+                    <span>Upcoming Note Intensity</span>
+                    <span>{Math.round(settings.upcomingNoteIntensity * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.0}
+                    step={0.05}
+                    value={settings.upcomingNoteIntensity}
+                    onChange={(e) => onUpdateSettings({ upcomingNoteIntensity: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div>
+                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 2 }}>
+                    <span>Look-Ahead Window</span>
+                    <span>{settings.upcomingLookAheadSec.toFixed(2).replace(/\.?0+$/, '')}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3.0}
+                    step={0.25}
+                    value={settings.upcomingLookAheadSec}
+                    onChange={(e) => onUpdateSettings({ upcomingLookAheadSec: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
+            )}
             <div className="chip-row">
               {([1, 2, 3, 4] as Finger[]).map((f) => {
                 const col = settings.colorCodeFingers ? FINGER_COLORS[f] : 'var(--primary)';
@@ -350,6 +457,82 @@ export function PracticeControlsSheet({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {activeCategory === 'VOCALS' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--outline-variant)' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Vocals Pitch Line</div>
+            <div className="chip-row">
+              <button
+                className={`chip ${settings.showPianoKeyLabels ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ showPianoKeyLabels: !settings.showPianoKeyLabels })}
+              >
+                Show Note Labels
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeCategory === 'HARMONICA' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 10, borderTop: '1px solid var(--outline-variant)' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Harmonica (10-Hole Diatonic)</div>
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Harmonica Key</div>
+              <div className="chip-row">
+                {HARMONICA_KEYS.map((k) => (
+                  <button
+                    key={k}
+                    className={`chip ${settings.harmonicaKey === k ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ harmonicaKey: k })}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="chip-row">
+              <button
+                className={`chip ${settings.showUpcomingNotes ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ showUpcomingNotes: !settings.showUpcomingNotes })}
+              >
+                Upcoming Hole Preview
+              </button>
+            </div>
+            {settings.showUpcomingNotes && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div>
+                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 2 }}>
+                    <span>Upcoming Note Intensity</span>
+                    <span>{Math.round(settings.upcomingNoteIntensity * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.0}
+                    step={0.05}
+                    value={settings.upcomingNoteIntensity}
+                    onChange={(e) => onUpdateSettings({ upcomingNoteIntensity: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div>
+                  <div className="tabular-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 2 }}>
+                    <span>Look-Ahead Window</span>
+                    <span>{settings.upcomingLookAheadSec.toFixed(2).replace(/\.?0+$/, '')}s</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3.0}
+                    step={0.25}
+                    value={settings.upcomingLookAheadSec}
+                    onChange={(e) => onUpdateSettings({ upcomingLookAheadSec: Number(e.target.value) })}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -2,7 +2,8 @@ import { computeRms, type AudioDetectionMode, type DetectedNote } from './audioM
 import { DrumOnsetDetector } from './DrumOnsetDetector';
 import { PitchFrameGate } from './PitchDetector';
 
-const PITCH_WINDOW_SIZE = 2048;
+const MAX_PITCH_WINDOW_SIZE = 4096;
+const BASS_HOP_SAMPLES = 512;
 const DRUM_WINDOW_SIZE = 1024;
 
 const WORKLET_PROCESSOR_SOURCE = `
@@ -41,7 +42,9 @@ export class WebAudioInputManager {
 
   private pitchGate = new PitchFrameGate();
   private drumDetector = new DrumOnsetDetector();
-  private pitchWindow = new Float32Array(PITCH_WINDOW_SIZE);
+  private pitchWindow = new Float32Array(MAX_PITCH_WINDOW_SIZE);
+  private activePitchWindowSize: 2048 | 4096 = 2048;
+  private pitchHopAccum = 0;
   private drumFrame = new Float32Array(DRUM_WINDOW_SIZE);
   private drumFill = 0;
 
@@ -62,6 +65,15 @@ export class WebAudioInputManager {
   setMicGateSettings(rmsNoiseFloor: number, pickAttackDelayMs: number): void {
     this.pitchGate.updateSettings(rmsNoiseFloor, pickAttackDelayMs);
     this.drumDetector.updateNoiseFloor(rmsNoiseFloor);
+  }
+
+  setPitchRange(minFreqHz: number, maxFreqHz: number, windowSize: 2048 | 4096 = 2048): void {
+    this.pitchGate.updatePitchRange(minFreqHz, maxFreqHz);
+    if (this.activePitchWindowSize !== windowSize) {
+      this.activePitchWindowSize = windowSize;
+      this.pitchHopAccum = 0;
+      this.pitchGate.reset();
+    }
   }
 
   isRunning(): boolean {
@@ -110,6 +122,7 @@ export class WebAudioInputManager {
       this.pitchGate.reset();
       this.drumDetector.reset();
       this.pitchWindow.fill(0);
+      this.pitchHopAccum = 0;
       this.drumFrame.fill(0);
       this.drumFill = 0;
 
@@ -157,10 +170,10 @@ export class WebAudioInputManager {
 
   private setupAnalyserFallback(ctx: AudioContext, source: MediaStreamAudioSourceNode): void {
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = PITCH_WINDOW_SIZE;
+    analyser.fftSize = MAX_PITCH_WINDOW_SIZE;
     source.connect(analyser);
     this.analyserNode = analyser;
-    const buf = new Float32Array(PITCH_WINDOW_SIZE);
+    const buf = new Float32Array(MAX_PITCH_WINDOW_SIZE);
 
     const poll = () => {
       if (!this.active || !this.analyserNode) return;
@@ -174,14 +187,18 @@ export class WebAudioInputManager {
   private handlePcmChunk(chunk: Float32Array): void {
     const nowMs = Date.now();
     const len = chunk.length;
-    if (len >= PITCH_WINDOW_SIZE) {
-      this.pitchWindow.set(chunk.subarray(len - PITCH_WINDOW_SIZE));
+    if (len >= MAX_PITCH_WINDOW_SIZE) {
+      this.pitchWindow.set(chunk.subarray(len - MAX_PITCH_WINDOW_SIZE));
     } else {
       this.pitchWindow.copyWithin(0, len);
-      this.pitchWindow.set(chunk, PITCH_WINDOW_SIZE - len);
+      this.pitchWindow.set(chunk, MAX_PITCH_WINDOW_SIZE - len);
     }
 
-    const rms = computeRms(this.pitchWindow);
+    const activeSlice = this.activePitchWindowSize === 4096
+      ? this.pitchWindow
+      : this.pitchWindow.subarray(MAX_PITCH_WINDOW_SIZE - 2048);
+
+    const rms = computeRms(activeSlice);
     this.callbacks.onRmsLevel(rms);
 
     if (this.mode === 'DRUMS') {
@@ -194,7 +211,12 @@ export class WebAudioInputManager {
         }
       }
     } else {
-      const detected = this.pitchGate.processFrame(this.pitchWindow, nowMs);
+      if (this.activePitchWindowSize === 4096) {
+        this.pitchHopAccum += len;
+        if (this.pitchHopAccum < BASS_HOP_SAMPLES) return;
+        this.pitchHopAccum = 0;
+      }
+      const detected = this.pitchGate.processFrame(activeSlice, nowMs);
       if (detected) this.callbacks.onDetectedNote(detected);
     }
   }

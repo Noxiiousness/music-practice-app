@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { solveAutoFingering } from '../music/autoFingeringSolver';
 import {
+  FRETTED_INSTRUMENT_PROFILES,
+  getProfileInlayDots,
+  getProfileTuningHighToLow,
+  resolveFrettedProfileId,
+} from '../music/frettedProfiles';
+import {
+  classifyTrackCategory,
+  isBassTuning,
+  isUkuleleTuning,
+  isViolinTuning,
+  mapMidiPitchToViolinStop,
+} from '../music/playAlongExtractor';
+import {
+  DEFAULT_ACTIVE_AMBER,
+  FINGER_COLORS,
+  formatFingerBadge,
+  resolveActiveNoteColor,
+} from '../music/playAlongModels';
+import { computeGhostFingerTargets } from '../music/threeNeckMath';
+import {
   anticipationProgress,
   clampFretboardZoom,
   computeFretboardCameraTarget,
@@ -48,10 +68,123 @@ describe('autoFingeringSolver', () => {
       {
         startTick: 0,
         endTick: 480,
-        notes: [{ stringNumber: 2, fret: 8, explicitFinger: 3 }],
+        notes: [
+          { stringNumber: 2, fret: 8, explicitFinger: 3 },
+          { stringNumber: 6, fret: 6, explicitFinger: 5 },
+        ],
       },
     ]);
     expect(solved[0].notes[0].finger).toBe(3);
+    expect(solved[0].notes[1].finger).toBe(5);
+  });
+
+  it('formats finger badges and resolves color-coding toggle cleanly', () => {
+    expect(formatFingerBadge(1)).toBe('1');
+    expect(formatFingerBadge(4)).toBe('4');
+    expect(formatFingerBadge(5)).toBe('T');
+    expect(formatFingerBadge(0)).toBe('');
+
+    expect(resolveActiveNoteColor(1, true)).toBe(FINGER_COLORS[1]);
+    expect(resolveActiveNoteColor(2, true)).toBe(FINGER_COLORS[2]);
+    expect(resolveActiveNoteColor(3, true)).toBe(FINGER_COLORS[3]);
+    expect(resolveActiveNoteColor(4, true)).toBe(FINGER_COLORS[4]);
+    expect(resolveActiveNoteColor(5, true)).toBe(FINGER_COLORS[5]);
+    expect(resolveActiveNoteColor(1, false)).toBe(DEFAULT_ACTIVE_AMBER);
+    expect(resolveActiveNoteColor(0, true)).toBe(DEFAULT_ACTIVE_AMBER);
+  });
+
+  it('computes Ghost Hand finger targets with resting defaults and active thumb', () => {
+    const targets = computeGhostFingerTargets(
+      5,
+      [
+        { stringNumber: 6, fret: 5, finger: 1 },
+        { stringNumber: 3, fret: 7, finger: 3 },
+        { stringNumber: 1, fret: 5, finger: 5 },
+      ],
+      6
+    );
+    expect(targets).toHaveLength(5);
+    expect(targets[0]).toMatchObject({ finger: 1, fret: 5, stringIndex: 0, pressed: true, active: true });
+    expect(targets[1]).toMatchObject({ finger: 2, fret: 6, pressed: false, active: true });
+    expect(targets[2]).toMatchObject({ finger: 3, fret: 7, stringIndex: 3, pressed: true, active: true });
+    expect(targets[3]).toMatchObject({ finger: 4, fret: 8, pressed: false, active: true });
+    expect(targets[4]).toMatchObject({ finger: 5, fret: 5, stringIndex: 5, pressed: true, active: true });
+  });
+
+  it('auto-detects ukulele tracks by name and G–C–E–A tuning while excluding 4-string bass', () => {
+    expect(isUkuleleTuning([69, 64, 60, 67])).toBe(true); // High-G (alphaTab high->low)
+    expect(isUkuleleTuning([69, 64, 60, 55])).toBe(true); // Low-G (alphaTab high->low)
+    expect(isUkuleleTuning([67, 60, 64, 69])).toBe(true); // G-C-E-A (low->high)
+    expect(isUkuleleTuning([43, 38, 33, 28])).toBe(false); // 4-string Bass
+    expect(isUkuleleTuning([64, 59, 55, 50, 45, 40])).toBe(false); // 6-string Guitar
+
+    expect(classifyTrackCategory('Soprano Ukulele', false, 0, 24, true)).toBe('UKULELE');
+    expect(classifyTrackCategory('Lead Uke', false, 0, 24, true)).toBe('UKULELE');
+    expect(classifyTrackCategory('Track 1', false, 0, 24, true, [69, 64, 60, 67])).toBe('UKULELE');
+    expect(classifyTrackCategory('Track 1', false, 0, 24, true, [69, 64, 60, 55])).toBe('UKULELE');
+    expect(classifyTrackCategory('Electric Bass', false, 0, 33, true, [43, 38, 33, 28])).toBe('BASS');
+  });
+
+  it('defines extensible fretted profiles and auto-detects 4- and 5-string bass tunings', () => {
+    expect(FRETTED_INSTRUMENT_PROFILES.GUITAR_6.stringCount).toBe(6);
+    expect(FRETTED_INSTRUMENT_PROFILES.GUITAR_6.stringLabels).toEqual(['e', 'B', 'G', 'D', 'A', 'E']);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_4.stringCount).toBe(4);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_4.stringLabels).toEqual(['G', 'D', 'A', 'E']);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_4.tuningMidiPitches).toEqual([28, 33, 38, 43]);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_5.stringCount).toBe(5);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_5.stringLabels).toEqual(['G', 'D', 'A', 'E', 'B']);
+    expect(FRETTED_INSTRUMENT_PROFILES.BASS_5.tuningMidiPitches).toEqual([23, 28, 33, 38, 43]);
+    expect(FRETTED_INSTRUMENT_PROFILES.UKULELE_4.stringCount).toBe(4);
+    expect(FRETTED_INSTRUMENT_PROFILES.UKULELE_4.stringLabels).toEqual(['A', 'E', 'C', 'G']);
+
+    expect(getProfileTuningHighToLow(FRETTED_INSTRUMENT_PROFILES.BASS_5)).toEqual([43, 38, 33, 28, 23]);
+    expect(getProfileTuningHighToLow(FRETTED_INSTRUMENT_PROFILES.UKULELE_4, 'HIGH_G')).toEqual([69, 64, 60, 67]);
+    expect(getProfileTuningHighToLow(FRETTED_INSTRUMENT_PROFILES.UKULELE_4, 'LOW_G')).toEqual([69, 64, 60, 55]);
+
+    expect(getProfileInlayDots(12, FRETTED_INSTRUMENT_PROFILES.BASS_4)).toEqual([-0.22, 0.22]);
+    expect(getProfileInlayDots(5, FRETTED_INSTRUMENT_PROFILES.BASS_5)).toEqual([0]);
+    expect(getProfileInlayDots(10, FRETTED_INSTRUMENT_PROFILES.UKULELE_4)).toEqual([0]);
+    expect(getProfileInlayDots(3, FRETTED_INSTRUMENT_PROFILES.UKULELE_4)).toEqual([]);
+
+    expect(resolveFrettedProfileId('BASS', 4)).toBe('BASS_4');
+    expect(resolveFrettedProfileId('BASS', 5)).toBe('BASS_5');
+    expect(resolveFrettedProfileId('BASS', undefined, 5)).toBe('BASS_5');
+    expect(resolveFrettedProfileId('UKULELE')).toBe('UKULELE_4');
+    expect(resolveFrettedProfileId('GUITAR')).toBe('GUITAR_6');
+
+    expect(isBassTuning([43, 38, 33, 28])).toBe(true);
+    expect(isBassTuning([43, 38, 33, 28, 23])).toBe(true);
+    expect(isBassTuning([64, 59, 55, 50, 45, 40])).toBe(false);
+    expect(isBassTuning([69, 64, 60, 67])).toBe(false);
+    expect(classifyTrackCategory('Track 1', false, 0, 24, true, [43, 38, 33, 28, 23])).toBe('BASS');
+    expect(classifyTrackCategory('Track 1', false, 0, 34, true)).toBe('BASS');
+  });
+
+  it('defines fretless VIOLIN_4 profile, auto-detects violin tracks, and maps MIDI stops', () => {
+    const violin = FRETTED_INSTRUMENT_PROFILES.VIOLIN_4;
+    expect(violin.isFretless).toBe(true);
+    expect(violin.stringCount).toBe(4);
+    expect(violin.stringLabels).toEqual(['E', 'A', 'D', 'G']);
+    expect(violin.tuningMidiPitches).toEqual([55, 62, 69, 76]);
+    expect(violin.fingerTapePositions).toEqual([2, 4, 5, 7]);
+    expect(getProfileInlayDots(5, violin)).toEqual([]);
+    expect(getProfileInlayDots(12, violin)).toEqual([]);
+    expect(resolveFrettedProfileId('VIOLIN')).toBe('VIOLIN_4');
+
+    expect(isViolinTuning([76, 69, 62, 55])).toBe(true);
+    expect(isViolinTuning([55, 62, 69, 76])).toBe(true);
+    expect(isViolinTuning([69, 64, 60, 67])).toBe(false);
+
+    expect(classifyTrackCategory('Solo Violin', false, 0, 0, false)).toBe('VIOLIN');
+    expect(classifyTrackCategory('Celtic Fiddle', false, 0, 0, false)).toBe('VIOLIN');
+    expect(classifyTrackCategory('Track 1', false, 0, 40, false)).toBe('VIOLIN');
+    expect(classifyTrackCategory('Track 1', false, 0, 0, false, [76, 69, 62, 55])).toBe('VIOLIN');
+
+    expect(mapMidiPitchToViolinStop(55)).toEqual({ stringNumber: 1, fret: 0 }); // G3
+    expect(mapMidiPitchToViolinStop(64)).toEqual({ stringNumber: 2, fret: 2 }); // E4 on D
+    expect(mapMidiPitchToViolinStop(69)).toEqual({ stringNumber: 3, fret: 0 }); // A4
+    expect(mapMidiPitchToViolinStop(78)).toEqual({ stringNumber: 4, fret: 2 }); // F#5 on E
+    expect(mapMidiPitchToViolinStop(40)).toBeNull(); // below G3
   });
 });
 

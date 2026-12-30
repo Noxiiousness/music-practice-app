@@ -15,6 +15,7 @@ function toFinger(num: number): Finger {
   if (num === 1) return 1;
   if (num === 2) return 2;
   if (num === 3) return 3;
+  if (num === 5) return 5;
   return 4;
 }
 
@@ -28,8 +29,10 @@ function computeBeatCost(notes: RawFretNote[], anchor: number): number {
   for (const note of fretted) {
     const explicit = note.explicitFinger;
     if (explicit != null && explicit !== 0) {
-      const expectedAnchor = Math.max(MIN_ANCHOR, Math.min(MAX_ANCHOR, note.fret - (explicit - 1)));
-      cost += Math.abs(anchor - expectedAnchor) * 6;
+      const expectedAnchor = explicit === 5
+        ? Math.max(MIN_ANCHOR, Math.min(MAX_ANCHOR, note.fret))
+        : Math.max(MIN_ANCHOR, Math.min(MAX_ANCHOR, note.fret - (explicit - 1)));
+      cost += Math.abs(anchor - expectedAnchor) * (explicit === 5 ? 2 : 6);
       const prevFret = usedFingerToFret.get(explicit);
       if (prevFret !== undefined && prevFret !== note.fret) {
         cost += 20;

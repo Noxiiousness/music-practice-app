@@ -21,6 +21,12 @@ interface OnboardingModalProps {
 
 const INSTRUMENT_OPTIONS: Array<{ id: InstrumentType; label: string }> = [
   { id: 'GUITAR', label: 'Guitar' },
+  { id: 'BASS', label: 'Bass' },
+  { id: 'UKULELE', label: 'Ukulele' },
+  { id: 'VIOLIN', label: 'Violin' },
+  { id: 'MANDOLIN', label: 'Mandolin' },
+  { id: 'HARMONICA', label: 'Harmonica' },
+  { id: 'VOCALS', label: 'Vocals' },
   { id: 'PIANO', label: 'Piano' },
   { id: 'DRUMS', label: 'Drums' },
 ];

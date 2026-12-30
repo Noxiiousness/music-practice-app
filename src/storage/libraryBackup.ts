@@ -61,7 +61,7 @@ export function base64ToArrayBuffer(base64: string): ArrayBuffer {
 }
 
 export function buildBackupFilename(epochMs: number = Date.now()): string {
-  return `music-practice-backup-${formatDateDdMmYyyy(epochMs)}.json`;
+  return `madds-backup-${formatDateDdMmYyyy(epochMs)}.json`;
 }
 
 export function serializeLibraryBackup(input: {

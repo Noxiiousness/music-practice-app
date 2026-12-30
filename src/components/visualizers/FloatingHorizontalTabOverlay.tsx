@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { BarTickRange } from '../../engine/practiceModels';
+import type { FrettedInstrumentProfile } from '../../music/frettedProfiles';
 import { DEFAULT_TICKS_PER_BEAT, type PlaybackClock } from '../../music/playbackClock';
 import type { FretboardTrackTimeline } from '../../music/playAlongModels';
 import { formatBendIntervalBadge } from '../../music/visualizerMath';
@@ -13,7 +14,7 @@ interface FloatingHorizontalTabOverlayProps {
   barRanges: BarTickRange[];
   playbackClockRef: RefObject<PlaybackClock>;
   isPlaying: boolean;
-  isBassFallback: boolean;
+  frettedProfile: FrettedInstrumentProfile;
   resolvedTheme?: ResolvedTheme;
   clockVersion: number;
 }
@@ -48,7 +49,7 @@ export const FloatingHorizontalTabOverlay = memo(function FloatingHorizontalTabO
   barRanges,
   playbackClockRef,
   isPlaying,
-  isBassFallback,
+  frettedProfile,
   resolvedTheme = 'dark',
   clockVersion,
 }: FloatingHorizontalTabOverlayProps) {
@@ -76,8 +77,12 @@ export const FloatingHorizontalTabOverlay = memo(function FloatingHorizontalTabO
     return () => observer.disconnect();
   }, []);
 
-  const stringCount = timeline?.stringCount ?? (isBassFallback ? 4 : 6);
-  const rawLabels = timeline?.tuningLabels ?? (isBassFallback ? ['G', 'D', 'A', 'E'] : ['E', 'B', 'G', 'D', 'A', 'E']);
+  const stringCount = frettedProfile.stringCount;
+  const rawLabels = timeline &&
+    timeline.stringCount === frettedProfile.stringCount &&
+    timeline.tuningLabels.length === frettedProfile.stringCount
+      ? timeline.tuningLabels
+      : frettedProfile.stringLabels;
 
   const topPad = 24;
   const botPad = 22;
@@ -107,6 +112,7 @@ export const FloatingHorizontalTabOverlay = memo(function FloatingHorizontalTabO
       const nextBeat = beats[bIdx + 1];
 
       for (const note of beat.notes) {
+        if (note.stringNumber < 1 || note.stringNumber > stringCount) continue;
         const sIdx = Math.max(0, Math.min(stringCount - 1, stringCount - note.stringNumber));
         const y = lineY(sIdx);
         const key = `${bIdx}_${note.stringNumber}_${note.fret}`;

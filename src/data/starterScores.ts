@@ -5,7 +5,7 @@ export function buildStarterEtudeScore(): StoredScore {
   const alphaTex = `
 \\title "Multi-Instrument Starter Etude"
 \\subtitle "Offline 3-Track Practice Demo"
-\\artist "Music Practice"
+\\artist "MADDS"
 \\tempo 96
 .
 \\track "Acoustic Guitar" "Gtr"
@@ -28,7 +28,7 @@ C4.4 D4 E4 F4 | G4.4 A4 B4 C5 | B4.4 A4 G4 F4 | E4.2 C4.2 |
   return {
     id: `starter-${now}`,
     title: 'Multi-Instrument Starter Etude',
-    artist: 'Music Practice',
+    artist: 'MADDS',
     instrument: 'GUITAR',
     instruments: ['GUITAR', 'PIANO', 'DRUMS'],
     trackCount: 3,

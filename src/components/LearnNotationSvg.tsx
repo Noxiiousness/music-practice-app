@@ -113,6 +113,32 @@ export function LearnVisualStage({
     );
   }
 
+  if (visual.type === 'INSTRUMENT_SKILL') {
+    return (
+      <div style={{ height: 108, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+        <button
+          onClick={onHearIt}
+          style={{
+            width: 56,
+            height: 56,
+            borderRadius: 999,
+            border: 'none',
+            background: 'var(--primary-container)',
+            color: 'var(--on-primary-container)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+          aria-label="Play audio"
+        >
+          <Volume2 size={26} />
+        </button>
+        <div style={{ fontWeight: 600, fontSize: 13 }}>{visual.subtitle} • {visual.badge}</div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ height: 128, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
       <button

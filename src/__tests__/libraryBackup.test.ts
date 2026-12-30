@@ -94,6 +94,13 @@ describe('libraryBackup', () => {
     expect(() => parseLibraryBackup('{bad json')).toThrow('Invalid JSON');
     expect(() => parseLibraryBackup('{}')).toThrow();
     const epoch = new Date(2026, 11, 30, 12, 0, 0).getTime();
-    expect(buildBackupFilename(epoch)).toBe('music-practice-backup-30-12-2026.json');
+    expect(buildBackupFilename(epoch)).toBe('madds-backup-30-12-2026.json');
+    // Confirm legacy backups written under 'music-practice-web' still import cleanly
+    const legacyNamed = JSON.stringify({
+      schemaVersion: 1,
+      appName: 'music-practice-web',
+      scores: [{ id: 'legacy-app-name', title: 'Saved Before Rebrand' }],
+    });
+    expect(parseLibraryBackup(legacyNamed).scores[0].title).toBe('Saved Before Rebrand');
   });
 });

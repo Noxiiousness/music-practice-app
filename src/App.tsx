@@ -1,6 +1,9 @@
 import { BookOpen, Library, Music2, Settings } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChallengeBanner } from './components/ChallengeBanner';
+import { InstallAppPrompt } from './components/InstallAppPrompt';
 import { OnboardingModal } from './components/OnboardingModal';
+import { ProfileSwitcherModal } from './components/ProfileSwitcherModal';
 import { ScreenGuideModal } from './components/ScreenGuideModal';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { buildStarterEtudeScore } from './data/starterScores';
@@ -12,14 +15,17 @@ import {
   CheckpointRules,
   currentEpochDay,
   StreakEngine,
+  WarmUpStreakEngine,
 } from './learn/learnEngines';
 import { LearnPage } from './pages/LearnPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { PracticePage, type BossBarLaunchRequest, type SessionLogExtras } from './pages/PracticePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { decodeChallengeHash, type ChallengePayload } from './social/challengeShare';
 import {
   addSession,
-  clearSessions,
+  clearSessionsForProfile,
+  clearWatchedFolderHandle,
   DEFAULT_SETTINGS,
   deleteScore,
   getAllAchievements,
@@ -28,6 +34,7 @@ import {
   getAllDrillStats,
   getAllScores,
   getAllSessions,
+  getWatchedFolderHandle,
   loadSettings,
   loadSettingsSync,
   putAchievements,
@@ -50,63 +57,182 @@ import {
   type TestCheckpointRecord,
 } from './storage/db';
 import {
+  formatScanSummary,
+  importBatchFiles,
+  pickWatchedFolder,
+  scanWatchedFolder,
+} from './storage/folderImport';
+import {
   buildBackupFilename,
   parseLibraryBackup,
   serializeLibraryBackup,
 } from './storage/libraryBackup';
+import {
+  createEmptyProfileSnapshot,
+  DEFAULT_PROFILE_ID,
+  extractProgressFromSettings,
+  loadAllProfileBlitzBest,
+  loadProfileSnapshot,
+  loadProfilesRegistry,
+  loadProfilesRegistrySync,
+  resolveSessionProfileId,
+  saveProfileSnapshot,
+  saveProfilesRegistry,
+  type ProfileProgressSnapshot,
+  type ProfilesRegistry,
+  type UserProfile,
+} from './storage/profiles';
+import { normalizeAccentPreset } from './styles/instrumentThemes';
 import { todayIsoDayKey } from './utils/dateFormatter';
+import {
+  isInAppBrowser,
+  isInstallPromptDismissed,
+  isIosDevice,
+  isStandalonePwa,
+  setInstallPromptDismissed,
+  shouldAutoShowInstallPrompt,
+  type BeforeInstallPromptEvent,
+} from './utils/pwaInstall';
 
 type Tab = 'library' | 'practice' | 'learn' | 'settings';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('practice');
   const [settings, setSettings] = useState<AppSettings>(() => loadSettingsSync());
+  const [profilesRegistry, setProfilesRegistry] = useState<ProfilesRegistry>(() => loadProfilesRegistrySync());
   const [scores, setScores] = useState<StoredScore[]>([]);
-  const [sessions, setSessions] = useState<StoredPracticeSession[]>([]);
+  const [allSessions, setAllSessions] = useState<StoredPracticeSession[]>([]);
   const [drillStats, setDrillStats] = useState<DrillItemStatRecord[]>([]);
   const [checkpoints, setCheckpoints] = useState<TestCheckpointRecord[]>([]);
   const [challenges, setChallenges] = useState<ChallengeRecord[]>([]);
   const [achievements, setAchievements] = useState<AchievementRecord[]>(() => AchievementCatalog.defaultCatalog());
+  const [blitzBestByProfileId, setBlitzBestByProfileId] = useState<Record<string, number>>({});
   const [activeScore, setActiveScore] = useState<StoredScore | null>(null);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [bossBarLaunch, setBossBarLaunch] = useState<BossBarLaunchRequest | null>(null);
+  const [launchBlitzToken, setLaunchBlitzToken] = useState<number | null>(null);
   const [settingsReady, setSettingsReady] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [incomingChallenge, setIncomingChallenge] = useState<ChallengePayload | null>(null);
+  const [activeAcceptedChallenge, setActiveAcceptedChallenge] = useState<ChallengePayload | null>(null);
+  const [pendingChallengeImport, setPendingChallengeImport] = useState<ChallengePayload | null>(null);
   const [guideScreen, setGuideScreen] = useState<TutorialScreenId | null>(null);
+  const [watchedFolderHandle, setWatchedFolderHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => isStandalonePwa());
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installDismissedPermanently, setInstallDismissedPermanently] = useState<boolean>(() => isInstallPromptDismissed());
+  const [installDismissedForSession, setInstallDismissedForSession] = useState(false);
+  const [manualInstallGuideOpen, setManualInstallGuideOpen] = useState(false);
+
+  const isIos = useMemo(() => isIosDevice(), []);
+  const isInAppWebView = useMemo(() => isInAppBrowser(), []);
+
+  const activeProfileId = profilesRegistry.activeProfileId;
+  const activeProfile: UserProfile =
+    profilesRegistry.profiles.find((p) => p.id === activeProfileId) ?? profilesRegistry.profiles[0];
+
+  const sessions = useMemo(
+    () => allSessions.filter((s) => resolveSessionProfileId(s) === activeProfileId),
+    [allSessions, activeProfileId]
+  );
+
+  const snapshotPersistReadyRef = useRef(false);
+
+  const applySnapshotToSettings = (base: AppSettings, snap: ProfileProgressSnapshot): AppSettings => ({
+    ...base,
+    streakDays: snap.streakDays,
+    bestStreakDays: snap.bestStreakDays,
+    streakFreezesAvailable: snap.streakFreezesAvailable,
+    lastFreezeAwardMilestone: snap.lastFreezeAwardMilestone,
+    todayPracticeSeconds: snap.todayPracticeSeconds,
+    lastActiveEpochDay: snap.lastActiveEpochDay,
+    lastActiveDateKey: snap.lastActiveDateKey,
+    totalXp: snap.totalXp,
+    totalCompletedDrills: snap.totalCompletedDrills,
+    completedSkillDrillsByInstrument: snap.completedSkillDrillsByInstrument ?? {},
+    warmupStreakDays: snap.warmupStreakDays ?? 0,
+    lastWarmupEpochDay: snap.lastWarmupEpochDay ?? 0,
+  });
 
   useEffect(() => {
     void (async () => {
       const [
         loadedSettings,
+        loadedRegistry,
         loadedScores,
         loadedSessions,
         loadedDrillStats,
         loadedCheckpoints,
         loadedChallenges,
         loadedAchievements,
+        loadedFolderHandle,
       ] = await Promise.all([
         loadSettings(),
+        loadProfilesRegistry(),
         getAllScores(),
         getAllSessions(),
         getAllDrillStats(),
         getAllCheckpoints(),
         getAllChallengeRecords(),
         getAllAchievements(),
+        getWatchedFolderHandle(),
       ]);
-      setSettings(loadedSettings);
+
+      setProfilesRegistry(loadedRegistry);
       setScores(loadedScores);
-      setSessions(loadedSessions);
-      setDrillStats(loadedDrillStats);
-      setCheckpoints(loadedCheckpoints);
-      setChallenges(loadedChallenges);
-      if (loadedAchievements.length === 0) {
-        const defaults = AchievementCatalog.defaultCatalog();
-        await putAchievements(defaults);
-        setAchievements(defaults);
+      setAllSessions(loadedSessions);
+      setWatchedFolderHandle(loadedFolderHandle);
+
+      const currentId = loadedRegistry.activeProfileId;
+      const existingSnap = await loadProfileSnapshot(currentId);
+      let effectiveSettings = loadedSettings;
+      let effectiveDrills = loadedDrillStats;
+      let effectiveCheckpoints = loadedCheckpoints;
+      let effectiveChallenges = loadedChallenges;
+      let effectiveAchievements = loadedAchievements;
+
+      if (currentId === DEFAULT_PROFILE_ID) {
+        // Non-destructive migration: keep legacy stores as source of truth on first run
+        const { merged: mergedAch, addedOrUpdated } = AchievementCatalog.mergeWithCatalog(loadedAchievements);
+        if (addedOrUpdated.length > 0) await putAchievements(addedOrUpdated);
+        effectiveAchievements = mergedAch;
+        const initialSnap = extractProgressFromSettings(
+          loadedSettings,
+          loadedDrillStats,
+          loadedCheckpoints,
+          loadedChallenges,
+          mergedAch
+        );
+        await saveProfileSnapshot(DEFAULT_PROFILE_ID, initialSnap);
+      } else if (existingSnap) {
+        const { merged: mergedAch } = AchievementCatalog.mergeWithCatalog(existingSnap.achievements);
+        effectiveSettings = applySnapshotToSettings(loadedSettings, existingSnap);
+        effectiveDrills = existingSnap.drillStats;
+        effectiveCheckpoints = existingSnap.checkpoints;
+        effectiveChallenges = existingSnap.challenges;
+        effectiveAchievements = mergedAch;
       } else {
-        setAchievements(loadedAchievements);
+        const emptySnap = createEmptyProfileSnapshot();
+        await saveProfileSnapshot(currentId, emptySnap);
+        effectiveSettings = applySnapshotToSettings(loadedSettings, emptySnap);
+        effectiveDrills = [];
+        effectiveCheckpoints = [];
+        effectiveChallenges = [];
+        effectiveAchievements = emptySnap.achievements;
       }
+
+      setSettings(effectiveSettings);
+      setDrillStats(effectiveDrills);
+      setCheckpoints(effectiveCheckpoints);
+      setChallenges(effectiveChallenges);
+      setAchievements(effectiveAchievements);
+      setBlitzBestByProfileId(
+        await loadAllProfileBlitzBest(loadedRegistry.profiles, currentId, effectiveChallenges)
+      );
+
       if (loadedScores.length > 0) setActiveScore(loadedScores[0]);
+      snapshotPersistReadyRef.current = true;
       setSettingsReady(true);
       if (!loadedSettings.hasCompletedOnboarding) {
         setShowOnboarding(true);
@@ -114,13 +240,83 @@ export function App() {
     })();
   }, []);
 
+  // Parse incoming #challenge=... link on load and hashchange
+  useEffect(() => {
+    const checkHash = () => {
+      const parsed = decodeChallengeHash(window.location.hash);
+      if (parsed) setIncomingChallenge(parsed);
+    };
+    checkHash();
+    window.addEventListener('hashchange', checkHash);
+    return () => window.removeEventListener('hashchange', checkHash);
+  }, []);
+
+  // Capture PWA install prompt & track standalone / appinstalled transitions
+  useEffect(() => {
+    const mq = window.matchMedia('(display-mode: standalone)');
+    const handleDisplayMode = () => setIsStandalone(isStandalonePwa());
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setIsStandalone(true);
+      setDeferredInstallPrompt(null);
+      setManualInstallGuideOpen(false);
+      setInstallDismissedForSession(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    mq.addEventListener('change', handleDisplayMode);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+      mq.removeEventListener('change', handleDisplayMode);
+    };
+  }, []);
+
+  // Keep per-profile progress snapshot synced whenever active profile stats change
+  useEffect(() => {
+    if (!snapshotPersistReadyRef.current) return;
+    const snap = extractProgressFromSettings(
+      settings,
+      drillStats,
+      checkpoints,
+      challenges,
+      achievements
+    );
+    void saveProfileSnapshot(activeProfileId, snap);
+    const blitzScore = challenges.find((c) => c.challengeType === 'BLITZ_60S')?.bestScore ?? 0;
+    setBlitzBestByProfileId((prev) =>
+      prev[activeProfileId] === blitzScore ? prev : { ...prev, [activeProfileId]: blitzScore }
+    );
+  }, [
+    activeProfileId,
+    settings.streakDays,
+    settings.bestStreakDays,
+    settings.streakFreezesAvailable,
+    settings.lastFreezeAwardMilestone,
+    settings.todayPracticeSeconds,
+    settings.lastActiveEpochDay,
+    settings.lastActiveDateKey,
+    settings.totalXp,
+    settings.totalCompletedDrills,
+    settings.completedSkillDrillsByInstrument,
+    settings.warmupStreakDays,
+    settings.lastWarmupEpochDay,
+    drillStats,
+    checkpoints,
+    challenges,
+    achievements,
+  ]);
+
   // Apply Light / Dark / System theme & accent preset live
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const resolved = settings.themeMode === 'system' ? (mq.matches ? 'dark' : 'light') : settings.themeMode;
       document.documentElement.dataset.theme = resolved;
-      document.documentElement.dataset.accent = settings.accentPreset;
+      document.documentElement.dataset.accent = normalizeAccentPreset(settings.accentPreset);
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       metaTheme?.setAttribute('content', resolved === 'dark' ? '#0A0E17' : '#FAFBFD');
     };
@@ -146,13 +342,13 @@ export function App() {
     if (achievements.length === 0) return;
     const now = Date.now();
     const totalMins = Math.floor(sessions.reduce((acc, s) => acc + s.durationSeconds, 0) / 60) + Math.floor(settings.todayPracticeSeconds / 60);
-    const gMin = Math.floor(sessions.filter((s) => s.instrument === 'GUITAR').reduce((a, s) => a + s.durationSeconds, 0) / 60);
-    const pMin = Math.floor(sessions.filter((s) => s.instrument === 'PIANO').reduce((a, s) => a + s.durationSeconds, 0) / 60);
-    const dMin = Math.floor(sessions.filter((s) => s.instrument === 'DRUMS').reduce((a, s) => a + s.durationSeconds, 0) / 60);
-    const multiCount = [gMin, pMin, dMin].filter((m) => m >= 15).length;
+    const multi15Count = AchievementCatalog.countInstrumentsAtMinutes(sessions, 15);
+    const multi10Count = AchievementCatalog.countInstrumentsAtMinutes(sessions, 10);
     const maxStreak = Math.max(settings.streakDays, settings.bestStreakDays);
     const blitzBest = challenges.find((c) => c.challengeType === 'BLITZ_60S')?.bestScore ?? 0;
     const passedSet = new Set(checkpoints.filter((c) => c.passed).map((c) => c.moduleId));
+    const skillProg = AchievementCatalog.evaluateSkillDrillProgress(settings.completedSkillDrillsByInstrument);
+    const activeProfilesCount = AchievementCatalog.countActiveProfiles(allSessions);
 
     const checks: Record<string, number> = {
       [ACHIEVEMENT_IDS.FIRST_CHORD]: sessions.length + settings.totalCompletedDrills,
@@ -167,12 +363,21 @@ export function App() {
       [ACHIEVEMENT_IDS.LIBRARY_5]: scores.length,
       [ACHIEVEMENT_IDS.LIBRARY_20]: scores.length,
       [ACHIEVEMENT_IDS.LIBRARY_50]: scores.length,
-      [ACHIEVEMENT_IDS.MULTI_INSTRUMENTALIST]: multiCount,
+      [ACHIEVEMENT_IDS.MULTI_INSTRUMENTALIST]: multi15Count,
+      [ACHIEVEMENT_IDS.POLYMATH_ORCHESTRA]: multi15Count,
+      [ACHIEVEMENT_IDS.FULL_BAND_MASTER]: multi10Count,
       [ACHIEVEMENT_IDS.BLITZ_MASTER]: blitzBest,
+      [ACHIEVEMENT_IDS.FIRST_SHAPES]: skillProg.totalCompleted,
+      [ACHIEVEMENT_IDS.SKILL_BUILDER]: skillProg.maxDrillsOnSingleInstrument,
+      [ACHIEVEMENT_IDS.CROSS_TRAINER]: skillProg.distinctInstrumentsWithDrills,
+      [ACHIEVEMENT_IDS.WARMUP_ROUTINE]: settings.warmupStreakDays ?? 0,
+      [ACHIEVEMENT_IDS.HOME_CROWD]: activeProfilesCount,
     };
     if (passedSet.has('TREBLE_CLEF')) checks[ACHIEVEMENT_IDS.SIGHT_READER_1] = 1;
     if (passedSet.has('BASS_CLEF')) checks[ACHIEVEMENT_IDS.SIGHT_READER_2] = 1;
     if (passedSet.has('GRAND_STAFF')) checks[ACHIEVEMENT_IDS.SIGHT_READER_3] = 1;
+    if (sessions.some((s) => s.instrument === 'UKULELE')) checks[ACHIEVEMENT_IDS.ISLAND_VIBES] = 1;
+    if (sessions.some((s) => s.instrument === 'MANDOLIN')) checks[ACHIEVEMENT_IDS.DOUBLE_COURSE] = 1;
 
     const changed: AchievementRecord[] = [];
     const nextList = achievements.map((a) => {
@@ -187,11 +392,16 @@ export function App() {
 
     if (changed.length > 0) {
       setAchievements(nextList);
-      void putAchievements(changed);
+      if (activeProfileId === DEFAULT_PROFILE_ID) {
+        void putAchievements(changed);
+      }
     }
-  }, [scores.length, sessions, checkpoints, challenges, settings.streakDays, settings.bestStreakDays, settings.todayPracticeSeconds, settings.totalCompletedDrills]);
+  }, [activeProfileId, scores.length, sessions, allSessions, checkpoints, challenges, settings.streakDays, settings.bestStreakDays, settings.todayPracticeSeconds, settings.totalCompletedDrills, settings.completedSkillDrillsByInstrument, settings.warmupStreakDays]);
 
   function updateSettings(patch: Partial<AppSettings>) {
+    if (patch.guitarStyle && patch.guitarStyle !== settings.guitarStyle) {
+      void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.CHAMELEON, 1);
+    }
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       void saveSettings(next);
@@ -199,7 +409,120 @@ export function App() {
     });
   }
 
+  async function handleSwitchProfile(nextProfileId: string, overrideRegistry?: ProfilesRegistry) {
+    const reg = overrideRegistry ?? profilesRegistry;
+    if (nextProfileId === activeProfileId && !overrideRegistry) return;
+
+    // Save current profile's snapshot before switching away
+    await saveProfileSnapshot(
+      activeProfileId,
+      extractProgressFromSettings(settings, drillStats, checkpoints, challenges, achievements)
+    );
+
+    const nextRegistry: ProfilesRegistry = { ...reg, activeProfileId: nextProfileId };
+    await saveProfilesRegistry(nextRegistry);
+    setProfilesRegistry(nextRegistry);
+
+    let nextSnap = await loadProfileSnapshot(nextProfileId);
+    if (!nextSnap && nextProfileId === DEFAULT_PROFILE_ID) {
+      const [legDrills, legCp, legCh, legAch] = await Promise.all([
+        getAllDrillStats(),
+        getAllCheckpoints(),
+        getAllChallengeRecords(),
+        getAllAchievements(),
+      ]);
+      const { merged } = AchievementCatalog.mergeWithCatalog(legAch);
+      nextSnap = extractProgressFromSettings(settings, legDrills, legCp, legCh, merged);
+    } else if (!nextSnap) {
+      nextSnap = createEmptyProfileSnapshot();
+      await saveProfileSnapshot(nextProfileId, nextSnap);
+    }
+
+    const { merged: mergedAch } = AchievementCatalog.mergeWithCatalog(nextSnap.achievements);
+    const hydratedSettings = applySnapshotToSettings(settings, nextSnap);
+    setSettings(hydratedSettings);
+    if (nextProfileId === DEFAULT_PROFILE_ID) {
+      void saveSettings(hydratedSettings);
+    }
+    setDrillStats(nextSnap.drillStats);
+    setCheckpoints(nextSnap.checkpoints);
+    setChallenges(nextSnap.challenges);
+    setAchievements(mergedAch);
+    setBlitzBestByProfileId(
+      await loadAllProfileBlitzBest(nextRegistry.profiles, nextProfileId, nextSnap.challenges)
+    );
+  }
+
+  async function handleCreateProfile(name: string, color: string) {
+    const trimmed = name.trim().slice(0, 32);
+    if (!trimmed) return;
+    const newProfile: UserProfile = {
+      id: `prof-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmed,
+      color,
+      createdAtEpochMs: Date.now(),
+    };
+    const nextReg: ProfilesRegistry = {
+      profiles: [...profilesRegistry.profiles, newProfile],
+      activeProfileId: newProfile.id,
+    };
+    await saveProfileSnapshot(newProfile.id, createEmptyProfileSnapshot());
+    await handleSwitchProfile(newProfile.id, nextReg);
+  }
+
+  async function handleRenameProfile(id: string, newName: string) {
+    const trimmed = newName.trim().slice(0, 32);
+    if (!trimmed) return;
+    const nextReg: ProfilesRegistry = {
+      ...profilesRegistry,
+      profiles: profilesRegistry.profiles.map((p) => (p.id === id ? { ...p, name: trimmed } : p)),
+    };
+    setProfilesRegistry(nextReg);
+    await saveProfilesRegistry(nextReg);
+  }
+
+  function clearUrlHash() {
+    try {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } catch {
+      window.location.hash = '';
+    }
+  }
+
+  function handleAcceptChallenge(challenge: ChallengePayload) {
+    setIncomingChallenge(null);
+    setActiveAcceptedChallenge(challenge);
+    setInstallDismissedForSession(true);
+    clearUrlHash();
+    if (challenge.mode === 'BLITZ') {
+      setLaunchBlitzToken(Date.now());
+      setTab('learn');
+      return;
+    }
+    const targetLower = challenge.songTitle.trim().toLowerCase();
+    const match =
+      scores.find((s) => s.title.trim().toLowerCase() === targetLower) ??
+      scores.find((s) => s.title.trim().toLowerCase().includes(targetLower) || targetLower.includes(s.title.trim().toLowerCase()));
+    if (match) {
+      setActiveScore(match);
+      setBossBarLaunch({
+        barNumber: challenge.barStart,
+        barEndNumber: challenge.barEnd,
+        startSpeed: challenge.speed,
+        mode: challenge.mode === 'BOSS_BAR' ? 'AB_LOOP' : 'ARCADE',
+        token: Date.now(),
+      });
+      setTab('practice');
+    } else {
+      setPendingChallengeImport(challenge);
+      setTab('library');
+    }
+  }
+
   function recordDailyActivity(addedSeconds: number, bonusXp: number, completedDrill = false) {
+    if (completedDrill && settings.defaultInstrument === 'UKULELE') {
+      void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.ISLAND_VIBES, 1);
+    }
     setSettings((prev) => {
       const day = currentEpochDay();
       const updatedStreak = StreakEngine.applyPracticeActivity(
@@ -226,7 +549,9 @@ export function App() {
         totalXp: prev.totalXp + Math.max(0, bonusXp),
         totalCompletedDrills: prev.totalCompletedDrills + (completedDrill ? 1 : 0),
       };
-      void saveSettings(next);
+      if (activeProfileId === DEFAULT_PROFILE_ID) {
+        void saveSettings(next);
+      }
       return next;
     });
   }
@@ -236,7 +561,9 @@ export function App() {
     if (!existing) return;
     const updated = AchievementCatalog.evaluateProgress(existing, value, Date.now());
     if (updated.currentValue !== existing.currentValue || updated.unlockedAtEpochMs !== existing.unlockedAtEpochMs) {
-      await putAchievements([updated]);
+      if (activeProfileId === DEFAULT_PROFILE_ID) {
+        await putAchievements([updated]);
+      }
       setAchievements((prev) => prev.map((a) => (a.id === id ? updated : a)));
     }
   }
@@ -258,14 +585,18 @@ export function App() {
       avgResponseMs,
       lastSeenEpochMs: Date.now(),
     };
-    await putDrillStat(updated);
+    if (activeProfileId === DEFAULT_PROFILE_ID) {
+      await putDrillStat(updated);
+    }
     setDrillStats((all) => [...all.filter((s) => s.itemId !== itemId), updated]);
   }
 
   async function handleRecordCheckpoint(module: CheckpointModuleDef, scorePercent: number) {
     const existing = checkpoints.find((c) => c.moduleId === module.id && c.tier === module.tier);
     const evalRes = CheckpointRules.evaluateCheckpoint(existing, module.id, module.tier, scorePercent, Date.now());
-    await putCheckpoint(evalRes.updated);
+    if (activeProfileId === DEFAULT_PROFILE_ID) {
+      await putCheckpoint(evalRes.updated);
+    }
     setCheckpoints((prev) => [...prev.filter((c) => c.key !== evalRes.updated.key), evalRes.updated]);
     return {
       passed: evalRes.updated.passed,
@@ -279,31 +610,67 @@ export function App() {
     const isNewBest = !existing || score > existing.bestScore;
     if (isNewBest) {
       const rec: ChallengeRecord = { challengeType: type, bestScore: score, achievedAtEpochMs: Date.now() };
-      await putChallengeRecord(rec);
+      if (activeProfileId === DEFAULT_PROFILE_ID) {
+        await putChallengeRecord(rec);
+      }
       setChallenges((prev) => [...prev.filter((c) => c.challengeType !== type), rec]);
     }
     return isNewBest;
   }
 
+  function handleSocialShare() {
+    void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.FRIENDLY_RIVALRY, 1);
+  }
+
+  function handleWarmUpCompleted() {
+    setSettings((prev) => {
+      const res = WarmUpStreakEngine.applyWarmUpCompletion(
+        prev.warmupStreakDays ?? 0,
+        prev.lastWarmupEpochDay ?? 0,
+        currentEpochDay()
+      );
+      const next: AppSettings = {
+        ...prev,
+        warmupStreakDays: res.warmupStreakDays,
+        lastWarmupEpochDay: res.lastWarmupEpochDay,
+      };
+      if (activeProfileId === DEFAULT_PROFILE_ID) {
+        void saveSettings(next);
+      }
+      return next;
+    });
+  }
+
   async function handleLogSession(durationSeconds: number, bpm: number, extras?: SessionLogExtras) {
     const now = Date.now();
+    const acc = extras?.accuracyPercent ?? 0;
     const session: StoredPracticeSession = {
       id: `ses-${now}`,
       songId: activeScore?.id ?? null,
       songTitle: activeScore?.title ?? 'Practice Session',
-      instrument: activeScore?.instrument ?? settings.defaultInstrument,
+      instrument: extras?.instrument ?? activeScore?.instrument ?? settings.defaultInstrument,
       practicedAtEpochMs: now,
       durationSeconds,
       targetBpm: bpm,
-      accuracyPercent: extras?.accuracyPercent ?? 0,
+      accuracyPercent: acc,
       perfectCount: extras?.perfectCount,
       goodCount: extras?.goodCount,
       missCount: extras?.missCount,
       maxCombo: extras?.maxCombo,
       barHeatmapData: extras?.barHeatmapData,
+      profileId: activeProfileId,
+      playbackSpeed: extras?.playbackSpeed,
     };
     await addSession(session);
-    setSessions(await getAllSessions());
+    setAllSessions(await getAllSessions());
+    if (
+      activeAcceptedChallenge &&
+      activeAcceptedChallenge.mode !== 'BLITZ' &&
+      (acc >= 80 || acc >= activeAcceptedChallenge.accuracy)
+    ) {
+      await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.CHALLENGER_ACCEPTED, 1);
+      setActiveAcceptedChallenge(null);
+    }
     recordDailyActivity(durationSeconds, 25, false);
   }
 
@@ -326,6 +693,7 @@ export function App() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+    void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.SAFE_KEEPING, 1);
     return { scoreCount: scores.length, sessionCount: sessions.length };
   }
 
@@ -377,11 +745,13 @@ export function App() {
 
     setSettings(mergedSettings);
     setScores(nextScores);
-    setSessions(nextSessions);
+    setAllSessions(nextSessions);
     setDrillStats(nextDrillStats);
     setCheckpoints(nextCheckpoints);
     setChallenges(nextChallenges);
-    if (nextAchievements.length > 0) setAchievements(nextAchievements);
+    const { merged: mergedAch, addedOrUpdated: achChanges } = AchievementCatalog.mergeWithCatalog(nextAchievements);
+    if (achChanges.length > 0) await putAchievements(achChanges);
+    setAchievements(mergedAch);
     if (!activeScore && nextScores.length > 0) setActiveScore(nextScores[0]);
 
     return {
@@ -390,6 +760,72 @@ export function App() {
       totalSessions: nextSessions.length,
     };
   }
+
+  async function applyScanResult(res: Awaited<ReturnType<typeof scanWatchedFolder>>): Promise<string> {
+    if (res.newScores.length > 0) {
+      await putScores(res.newScores);
+      const updated = await getAllScores();
+      setScores(updated);
+      if (!activeScore) setActiveScore(res.newScores[0]);
+      void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.FOLDER_PRO, res.addedCount);
+    }
+    return formatScanSummary(res);
+  }
+
+  async function handleChooseFolder(): Promise<string> {
+    try {
+      const handle = await pickWatchedFolder();
+      if (!handle) return 'Folder selection cancelled.';
+      setWatchedFolderHandle(handle);
+      const res = await scanWatchedFolder(handle, scores, settings.defaultInstrument);
+      return await applyScanResult(res);
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not link folder.';
+    }
+  }
+
+  async function handleScanWatchedFolder(): Promise<string> {
+    if (!watchedFolderHandle) {
+      return handleChooseFolder();
+    }
+    try {
+      const res = await scanWatchedFolder(watchedFolderHandle, scores, settings.defaultInstrument);
+      return await applyScanResult(res);
+    } catch (err) {
+      return err instanceof Error ? err.message : 'Could not scan folder.';
+    }
+  }
+
+  async function handleClearWatchedFolder(): Promise<void> {
+    await clearWatchedFolderHandle();
+    setWatchedFolderHandle(null);
+  }
+
+  async function handleBatchImportFiles(files: FileList | File[]): Promise<string> {
+    const res = await importBatchFiles(files, scores, settings.defaultInstrument);
+    return await applyScanResult(res);
+  }
+
+  async function handlePromptInstall() {
+    if (!deferredInstallPrompt) return;
+    await deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setDeferredInstallPrompt(null);
+      setManualInstallGuideOpen(false);
+      setInstallDismissedForSession(true);
+    }
+  }
+
+  const showInstallPrompt =
+    manualInstallGuideOpen ||
+    (settingsReady &&
+      shouldAutoShowInstallPrompt({
+        isStandalone,
+        isDismissedPermanently: installDismissedPermanently,
+        isDismissedForSession: installDismissedForSession,
+        isOnboardingOpen: showOnboarding,
+      }));
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Library }> = [
     { id: 'library', label: 'Library', icon: Library },
@@ -400,18 +836,37 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {incomingChallenge && (
+        <ChallengeBanner
+          challenge={incomingChallenge}
+          onAccept={handleAcceptChallenge}
+          onDismiss={() => {
+            setIncomingChallenge(null);
+            clearUrlHash();
+          }}
+        />
+      )}
       <main className="app-content">
         {tab === 'library' && (
           <LibraryPage
             scores={scores}
             sessions={sessions}
-            defaultInstrument={settings.defaultInstrument}
+            allSessions={allSessions}
+            activeProfile={activeProfile}
+            profiles={profilesRegistry.profiles}
+            blitzBestByProfileId={blitzBestByProfileId}
+            watchedFolderName={watchedFolderHandle?.name ?? null}
+            pendingChallengeImport={pendingChallengeImport}
+            onDismissPendingChallengeImport={() => setPendingChallengeImport(null)}
+            onOpenProfileSwitcher={() => setShowProfileModal(true)}
             onImportScore={async (score) => {
               await putScore(score);
               const updated = await getAllScores();
               setScores(updated);
               if (!activeScore) setActiveScore(score);
             }}
+            onBatchImportFiles={handleBatchImportFiles}
+            onScanFolder={handleScanWatchedFolder}
             onToggleFavorite={async (score) => {
               await putScore({ ...score, isFavorite: !score.isFavorite });
               setScores(await getAllScores());
@@ -423,8 +878,8 @@ export function App() {
               if (activeScore?.id === id) setActiveScore(updated[0] ?? null);
             }}
             onClearSessions={async () => {
-              await clearSessions();
-              setSessions([]);
+              await clearSessionsForProfile(activeProfileId);
+              setAllSessions(await getAllSessions());
             }}
             onOpenInPractice={(score) => {
               setActiveScore(score);
@@ -437,6 +892,7 @@ export function App() {
           <PracticePage
             score={activeScore}
             settings={settings}
+            activeProfileName={activeProfile.name}
             isFocusMode={isFocusMode}
             bossBarLaunch={bossBarLaunch}
             onFocusModeChange={setIsFocusMode}
@@ -444,6 +900,7 @@ export function App() {
             onUnlockSkillAchievement={handleUnlockSkillAchievement}
             onOpenLibrary={() => setTab('library')}
             onOpenHelp={() => setGuideScreen('practice')}
+            onSocialShare={handleSocialShare}
             onLogSession={handleLogSession}
           />
         )}
@@ -452,10 +909,77 @@ export function App() {
             settings={settings}
             scores={scores}
             sessions={sessions}
+            allSessions={allSessions}
+            activeProfile={activeProfile}
+            profiles={profilesRegistry.profiles}
+            blitzBestByProfileId={blitzBestByProfileId}
+            launchBlitzToken={launchBlitzToken}
             drillStats={drillStats}
             checkpoints={checkpoints}
             challenges={challenges}
             achievements={achievements}
+            onOpenProfileSwitcher={() => setShowProfileModal(true)}
+            onUpdateSettings={updateSettings}
+            onLogInstrumentDrill={async (instrument, drillId, durationSeconds, accuracyPercent, drillTitle) => {
+              const now = Date.now();
+              const session: StoredPracticeSession = {
+                id: `drill-${now}`,
+                songId: null,
+                songTitle: drillTitle,
+                instrument,
+                practicedAtEpochMs: now,
+                durationSeconds: Math.max(20, durationSeconds),
+                targetBpm: 90,
+                accuracyPercent,
+                profileId: activeProfileId,
+                playbackSpeed: 1.0,
+              };
+              await addSession(session);
+              setAllSessions(await getAllSessions());
+              setSettings((prev) => {
+                const existingMap = prev.completedSkillDrillsByInstrument ?? {};
+                const currentList = existingMap[instrument] ?? [];
+                const nextList = currentList.includes(drillId) ? currentList : [...currentList, drillId];
+                const next: AppSettings = {
+                  ...prev,
+                  completedSkillDrillsByInstrument: {
+                    ...existingMap,
+                    [instrument]: nextList,
+                  },
+                };
+                if (activeProfileId === DEFAULT_PROFILE_ID) {
+                  void saveSettings(next);
+                }
+                return next;
+              });
+              if (instrument === 'BASS' && accuracyPercent >= 85) {
+                await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.LOW_END_FOUNDATION, 1);
+              }
+              if (instrument === 'UKULELE') {
+                await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.ISLAND_VIBES, 1);
+              }
+              if (instrument === 'VIOLIN' && !settings.showViolinFingerTapes) {
+                await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.NO_FRETS_NO_PROBLEM, 1);
+              }
+              if (instrument === 'MANDOLIN') {
+                await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.DOUBLE_COURSE, 1);
+              }
+              if (instrument === 'VOCALS' && accuracyPercent >= 85) {
+                await handleUnlockSkillAchievement(ACHIEVEMENT_IDS.PITCH_PERFECT, 1);
+              }
+            }}
+            onWarmUpCompleted={handleWarmUpCompleted}
+            onSocialShare={handleSocialShare}
+            onBlitzFinished={(score, acc) => {
+              if (
+                activeAcceptedChallenge &&
+                activeAcceptedChallenge.mode === 'BLITZ' &&
+                (acc >= 80 || score >= (activeAcceptedChallenge.blitzScore ?? 0))
+              ) {
+                void handleUnlockSkillAchievement(ACHIEVEMENT_IDS.CHALLENGER_ACCEPTED, 1);
+                setActiveAcceptedChallenge(null);
+              }
+            }}
             onCycleGoal={() => updateSettings({ dailyGoalMinutes: settings.dailyGoalMinutes === 10 ? 15 : settings.dailyGoalMinutes === 15 ? 20 : 10 })}
             onRecordActivity={recordDailyActivity}
             onRecordDrillAnswer={handleRecordDrillAnswer}
@@ -464,7 +988,7 @@ export function App() {
             onUnlockSkill={handleUnlockSkillAchievement}
             onLaunchBossBar={(score, barNumber, startSpeed) => {
               if (score) setActiveScore(score);
-              setBossBarLaunch({ barNumber, startSpeed, token: Date.now() });
+              setBossBarLaunch({ barNumber, startSpeed, mode: 'AB_LOOP', token: Date.now() });
               setTab('practice');
             }}
             onOpenHelp={() => setGuideScreen('learn')}
@@ -475,12 +999,21 @@ export function App() {
             settings={settings}
             sessions={sessions}
             scoreCount={scores.length}
+            watchedFolderName={watchedFolderHandle?.name ?? null}
+            profiles={profilesRegistry.profiles}
+            activeProfileId={activeProfileId}
+            onSelectProfile={(id) => void handleSwitchProfile(id)}
+            onOpenProfileSwitcher={() => setShowProfileModal(true)}
             onUpdateSettings={updateSettings}
+            onChooseFolder={handleChooseFolder}
+            onScanFolder={handleScanWatchedFolder}
+            onClearFolder={handleClearWatchedFolder}
+            onBatchImportFiles={handleBatchImportFiles}
             onExportLibrary={handleExportLibrary}
             onImportLibrary={handleImportLibrary}
             onClearSessions={async () => {
-              await clearSessions();
-              setSessions([]);
+              await clearSessionsForProfile(activeProfileId);
+              setAllSessions(await getAllSessions());
             }}
             onResetDefaults={async () => {
               const resetSettings: AppSettings = {
@@ -492,6 +1025,8 @@ export function App() {
             }}
             onOpenHelp={() => setGuideScreen('settings')}
             onReplayWelcome={() => setShowOnboarding(true)}
+            isStandalonePwa={isStandalone}
+            onOpenInstallGuide={() => setManualInstallGuideOpen(true)}
           />
         )}
       </main>
@@ -538,6 +1073,39 @@ export function App() {
             setShowOnboarding(true);
           }}
           onClose={() => setGuideScreen(null)}
+        />
+      )}
+
+      {showProfileModal && (
+        <ProfileSwitcherModal
+          profiles={profilesRegistry.profiles}
+          activeProfileId={activeProfileId}
+          onSelectProfile={(id) => void handleSwitchProfile(id)}
+          onCreateProfile={(name, color) => void handleCreateProfile(name, color)}
+          onRenameProfile={(id, name) => void handleRenameProfile(id, name)}
+          onClose={() => setShowProfileModal(false)}
+        />
+      )}
+
+      {showInstallPrompt && (
+        <InstallAppPrompt
+          deferredPrompt={deferredInstallPrompt}
+          isIos={isIos}
+          isInAppWebView={isInAppWebView}
+          isStandalone={isStandalone}
+          hasActiveChallenge={Boolean(incomingChallenge)}
+          isManualOpen={manualInstallGuideOpen}
+          onPromptInstall={handlePromptInstall}
+          onDismissSession={() => {
+            setManualInstallGuideOpen(false);
+            setInstallDismissedForSession(true);
+          }}
+          onDismissForever={() => {
+            setInstallPromptDismissed(true);
+            setInstallDismissedPermanently(true);
+            setManualInstallGuideOpen(false);
+            setInstallDismissedForSession(true);
+          }}
         />
       )}
 

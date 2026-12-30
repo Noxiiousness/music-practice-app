@@ -1,8 +1,43 @@
+import type { TrackCategory } from '../music/playAlongModels';
+import type { BassStringCount, UkuleleTuningMode } from '../storage/db';
 import {
   computeRms,
   frequencyToMidiAndCents,
   type DetectedNote,
 } from './audioModels';
+
+export interface PitchRangeConfig {
+  minFreqHz: number;
+  maxFreqHz: number;
+  windowSize: 2048 | 4096;
+}
+
+export function getPitchFrequencyRange(
+  category: TrackCategory,
+  ukuleleTuningMode: UkuleleTuningMode = 'HIGH_G',
+  bassStringCount: BassStringCount = 4
+): PitchRangeConfig {
+  if (category === 'BASS') {
+    return bassStringCount === 5
+      ? { minFreqHz: 27.5, maxFreqHz: 420, windowSize: 4096 }
+      : { minFreqHz: 36.0, maxFreqHz: 450, windowSize: 4096 };
+  }
+  if (category === 'VOCALS') {
+    return { minFreqHz: 75, maxFreqHz: 1400, windowSize: 2048 };
+  }
+  if (category === 'HARMONICA') {
+    return { minFreqHz: 185, maxFreqHz: 2800, windowSize: 2048 };
+  }
+  if (category === 'VIOLIN' || category === 'MANDOLIN') {
+    return { minFreqHz: 175, maxFreqHz: 3200, windowSize: 2048 };
+  }
+  if (category === 'UKULELE') {
+    return ukuleleTuningMode === 'LOW_G'
+      ? { minFreqHz: 175, maxFreqHz: 1800, windowSize: 2048 }
+      : { minFreqHz: 235, maxFreqHz: 1800, windowSize: 2048 };
+  }
+  return { minFreqHz: 38, maxFreqHz: 2100, windowSize: 2048 };
+}
 
 export interface PitchResult {
   frequencyHz: number;
@@ -74,6 +109,24 @@ export function detectPitch(
     tauEstimate = minIdx;
   }
 
+  // Conservative sub-octave fundamental preference for harmonic-rich bass strings:
+  // only drop to ~2 * tau when the initial dip is noisy (>0.05) and 2*tau is much cleaner.
+  if (cmnd[tauEstimate] > 0.05 && tauEstimate * 2 <= maxLag) {
+    const lo = Math.max(minLag, Math.floor(tauEstimate * 1.9));
+    const hi = Math.min(maxLag, Math.ceil(tauEstimate * 2.1));
+    let bestDoubleTau = -1;
+    let bestDoubleVal = Infinity;
+    for (let t = lo; t <= hi; t++) {
+      if (cmnd[t] < bestDoubleVal) {
+        bestDoubleVal = cmnd[t];
+        bestDoubleTau = t;
+      }
+    }
+    if (bestDoubleTau !== -1 && bestDoubleVal < cmnd[tauEstimate] * 0.55) {
+      tauEstimate = bestDoubleTau;
+    }
+  }
+
   // Step 4: Parabolic interpolation around tauEstimate
   const x0 = tauEstimate > 1 ? cmnd[tauEstimate - 1] : cmnd[tauEstimate];
   const x1 = cmnd[tauEstimate];
@@ -101,6 +154,8 @@ export class PitchFrameGate {
   private onsetBoostRatio: number;
   private minConfidence: number;
   private referenceA4Hz: number;
+  private minFreqHz = 38.0;
+  private maxFreqHz = 2100.0;
 
   private previousRms = 0;
   private ignoreUntilMs = 0;
@@ -137,6 +192,13 @@ export class PitchFrameGate {
     this.pickAttackIgnoreMs = Math.max(0, Math.min(40, pickAttackIgnoreMs));
   }
 
+  updatePitchRange(minFreqHz: number, maxFreqHz: number): void {
+    if (Number.isFinite(minFreqHz) && Number.isFinite(maxFreqHz) && minFreqHz < maxFreqHz) {
+      this.minFreqHz = Math.max(25, minFreqHz);
+      this.maxFreqHz = Math.min(4200, maxFreqHz);
+    }
+  }
+
   processFrame(samples: Float32Array, timestampMs: number): DetectedNote | null {
     const rms = computeRms(samples);
 
@@ -160,7 +222,7 @@ export class PitchFrameGate {
       return null;
     }
 
-    const pitch = detectPitch(samples, this.sampleRate);
+    const pitch = detectPitch(samples, this.sampleRate, this.minFreqHz, this.maxFreqHz);
     if (!pitch || pitch.confidence < this.minConfidence) return null;
 
     const { midi, cents } = frequencyToMidiAndCents(pitch.frequencyHz, this.referenceA4Hz);

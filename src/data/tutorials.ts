@@ -50,8 +50,8 @@ export const TUTORIAL_SCREEN_ORDER: TutorialScreenId[] = [
 export const WELCOME_SLIDES: WelcomeSlide[] = [
   {
     id: 'welcome',
-    title: 'Welcome to Music Practice',
-    subtitle: 'Your offline-first studio for Guitar, Piano, and Drums.',
+    title: 'Welcome to MADDS',
+    subtitle: 'Music Anywhere — Daily Drills & Songs',
     highlights: [
       {
         icon: 'music',

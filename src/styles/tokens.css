@@ -17,10 +17,13 @@
   --success: #047857;
   --warning: #b45309;
 
-  /* Cobalt Accent (Light) */
-  --primary: #1d4ed8;
+  /* Default: Lake Placid Blue (Light) */
+  --accent-primary: #1e5fa8;
+  --accent-soft: #dbeafe;
+  --accent-glow: rgba(30, 95, 168, 0.22);
+  --primary: var(--accent-primary);
   --on-primary: #ffffff;
-  --primary-container: #dbeafe;
+  --primary-container: var(--accent-soft);
   --on-primary-container: #0a2558;
   --secondary: #0f766e;
   --secondary-container: #ccfbf1;
@@ -48,60 +51,118 @@
   --success: #34d399;
   --warning: #fbbf24;
 
-  --primary: #60a5fa;
+  --accent-primary: #60a5fa;
+  --accent-soft: #17345f;
+  --accent-glow: rgba(59, 130, 246, 0.24);
+  --primary: var(--accent-primary);
   --on-primary: #061b3a;
-  --primary-container: #1e3a8a;
+  --primary-container: var(--accent-soft);
   --on-primary-container: #dbeafe;
   --secondary: #2dd4bf;
   --secondary-container: #115e59;
   --tertiary: #fbbf24;
 }
 
-/* Accent Color Presets */
-[data-theme='light'][data-accent='emerald'] {
-  --primary: #047857;
-  --primary-container: #d1fae5;
-  --on-primary-container: #064e3b;
-}
-[data-theme='dark'][data-accent='emerald'] {
-  --primary: #34d399;
-  --on-primary: #022c22;
-  --primary-container: #065f46;
-  --on-primary-container: #d1fae5;
-}
+/* ===== Famous Instrument Color Themes ===== */
 
-[data-theme='light'][data-accent='amber'] {
-  --primary: #b45309;
-  --primary-container: #fef3c7;
-  --on-primary-container: #451a03;
+/* 1. Classic Sunburst (Amber/Honey gold + warm mahogany/cream) */
+[data-theme='light'][data-accent='sunburst'] {
+  --accent-primary: #b45309;
+  --accent-soft: #fef3c7;
+  --accent-glow: rgba(217, 119, 6, 0.2);
+  --on-primary: #ffffff;
+  --on-primary-container: #4a1d0b;
 }
-[data-theme='dark'][data-accent='amber'] {
-  --primary: #fbbf24;
-  --on-primary: #3b2002;
-  --primary-container: #78350f;
+[data-theme='dark'][data-accent='sunburst'] {
+  --accent-primary: #f59e0b;
+  --accent-soft: #5c2a0c;
+  --accent-glow: rgba(245, 158, 11, 0.24);
+  --on-primary: #2a1204;
   --on-primary-container: #fef3c7;
 }
 
-[data-theme='light'][data-accent='crimson'] {
-  --primary: #b91c1c;
-  --primary-container: #fee2e2;
-  --on-primary-container: #450a0a;
+/* 2. Fiesta Red (Vintage coral-red + soft cream/mint) */
+[data-theme='light'][data-accent='fiesta-red'] {
+  --accent-primary: #c9382a;
+  --accent-soft: #fee2de;
+  --accent-glow: rgba(225, 77, 60, 0.2);
+  --on-primary: #ffffff;
+  --on-primary-container: #5c140e;
+  --secondary: #2f7d57;
+  --secondary-container: #d9f0e1;
 }
-[data-theme='dark'][data-accent='crimson'] {
-  --primary: #f87171;
-  --on-primary: #450a0a;
-  --primary-container: #7f1d1d;
-  --on-primary-container: #fee2e2;
+[data-theme='dark'][data-accent='fiesta-red'] {
+  --accent-primary: #f06e5e;
+  --accent-soft: #66201a;
+  --accent-glow: rgba(240, 110, 94, 0.24);
+  --on-primary: #380b07;
+  --on-primary-container: #fee2de;
+  --secondary: #86d5aa;
+  --secondary-container: #1b4332;
 }
 
-[data-theme='light'][data-accent='violet'] {
-  --primary: #6d28d9;
-  --primary-container: #ede9fe;
-  --on-primary-container: #2e1065;
+/* 3. Lake Placid Blue (Metallic studio blue + crisp silver/chrome) */
+[data-theme='light'][data-accent='lake-placid-blue'] {
+  --accent-primary: #1e5fa8;
+  --accent-soft: #dbeafe;
+  --accent-glow: rgba(30, 95, 168, 0.22);
+  --on-primary: #ffffff;
+  --on-primary-container: #0c2c57;
 }
-[data-theme='dark'][data-accent='violet'] {
-  --primary: #a78bfa;
-  --on-primary: #2e1065;
-  --primary-container: #5b21b6;
-  --on-primary-container: #ede9fe;
+[data-theme='dark'][data-accent='lake-placid-blue'] {
+  --accent-primary: #60a5fa;
+  --accent-soft: #17345f;
+  --accent-glow: rgba(96, 165, 250, 0.24);
+  --on-primary: #061b3a;
+  --on-primary-container: #e2ecf8;
+}
+
+/* 4. Butterscotch (Warm golden-yellow + deep matte black) */
+[data-theme='light'][data-accent='butterscotch'] {
+  --accent-primary: #9c6a0c;
+  --accent-soft: #fcecc8;
+  --accent-glow: rgba(227, 167, 59, 0.22);
+  --on-primary: #ffffff;
+  --on-primary-container: #18181b;
+}
+[data-theme='dark'][data-accent='butterscotch'] {
+  --accent-primary: #e8b044;
+  --accent-soft: #3a2d12;
+  --accent-glow: rgba(232, 176, 68, 0.22);
+  --on-primary: #18181b;
+  --on-primary-container: #fef0cd;
+}
+
+/* 5. Olympic White (Clean ivory/pearl + ebony dark & soft gold) */
+[data-theme='light'][data-accent='olympic-white'] {
+  --accent-primary: #292524;
+  --accent-soft: #f0e8d6;
+  --accent-glow: rgba(200, 155, 60, 0.2);
+  --on-primary: #faf7f0;
+  --on-primary-container: #1c1917;
+  --tertiary: #a17822;
+}
+[data-theme='dark'][data-accent='olympic-white'] {
+  --accent-primary: #f2ece0;
+  --accent-soft: #3b3324;
+  --accent-glow: rgba(229, 201, 138, 0.2);
+  --on-primary: #1c1917;
+  --on-primary-container: #faf6ed;
+  --tertiary: #e5c98a;
+}
+
+/* 6. Midnight Obsidian (Stealth dark charcoal + electric teal) */
+[data-theme='light'][data-accent='midnight-obsidian'] {
+  --accent-primary: #0f766e;
+  --accent-soft: #ccfbf1;
+  --accent-glow: rgba(20, 184, 166, 0.2);
+  --on-primary: #ffffff;
+  --on-primary-container: #134e4a;
+}
+[data-theme='dark'][data-accent='midnight-obsidian'] {
+  --accent-primary: #2dd4bf;
+  --accent-soft: #13383b;
+  --accent-glow: rgba(45, 212, 191, 0.22);
+  --on-primary: #042f2e;
+  --on-primary-container: #ccfbf1;
 }

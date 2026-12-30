@@ -1,8 +1,21 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { normalizeAccentPreset, type InstrumentThemeId } from '../styles/instrumentThemes';
 
-export type InstrumentType = 'GUITAR' | 'PIANO' | 'DRUMS';
+export type InstrumentType =
+  | 'GUITAR'
+  | 'BASS'
+  | 'UKULELE'
+  | 'VIOLIN'
+  | 'MANDOLIN'
+  | 'HARMONICA'
+  | 'VOCALS'
+  | 'PIANO'
+  | 'DRUMS';
+export type BassStringCount = 4 | 5;
+export type UkuleleTuningMode = 'HIGH_G' | 'LOW_G';
+export type HarmonicaKey = 'C' | 'G' | 'A' | 'D' | 'E' | 'F' | 'Bb';
 export type ThemeMode = 'system' | 'light' | 'dark';
-export type AccentPreset = 'cobalt' | 'emerald' | 'amber' | 'crimson' | 'violet';
+export type AccentPreset = InstrumentThemeId;
 export type PianoSplitMode = 'BOTH' | 'LEFT_ONLY' | 'RIGHT_ONLY';
 export type PianoKeyCount = 25 | 49 | 61 | 88;
 export type ScrollingLayout = 'PAGE' | 'HORIZONTAL';
@@ -25,6 +38,9 @@ export interface StoredScore {
   lastPracticedAtEpochMs: number | null;
   fileBytes: ArrayBuffer | null;
   alphaTex: string | null;
+  sourceFileName?: string | null;
+  sourceFileSize?: number | null;
+  sourceFileLastModified?: number | null;
 }
 
 export interface StoredPracticeSession {
@@ -41,6 +57,8 @@ export interface StoredPracticeSession {
   missCount?: number;
   maxCombo?: number;
   barHeatmapData?: string;
+  profileId?: string;
+  playbackSpeed?: number;
 }
 
 export interface DrillItemStatRecord {
@@ -73,6 +91,7 @@ export interface AchievementRecord {
   title: string;
   description: string;
   category: 'MILESTONE' | 'SKILL';
+  tier?: 'BRONZE' | 'SILVER' | 'GOLD';
   targetValue: number;
   currentValue: number;
   unlockedAtEpochMs: number | null;
@@ -91,6 +110,11 @@ export interface AppSettings {
   showGhostHand: boolean;
   showFingerNumbers: boolean;
   colorCodeFingers: boolean;
+  showUpcomingNotes: boolean;
+  upcomingNoteIntensity: number;
+  upcomingLookAheadSec: number;
+  showNextNoteGuide: boolean;
+  showViolinFingerTapes: boolean;
   showPianoKeyLabels: boolean;
   showPianoFallingNotes: boolean;
   pianoKeyCount: PianoKeyCount;
@@ -102,6 +126,9 @@ export interface AppSettings {
   isFretboardPerspective: boolean;
   fretboardZoom: number;
   guitarStyle: GuitarStyle;
+  bassStringCount: BassStringCount;
+  ukuleleTuningMode: UkuleleTuningMode;
+  harmonicaKey: HarmonicaKey;
   drumLookaheadBeats: number;
 
   // Audio & Input
@@ -131,6 +158,9 @@ export interface AppSettings {
   lastFreezeAwardMilestone: number;
   totalXp: number;
   totalCompletedDrills: number;
+  completedSkillDrillsByInstrument: Record<string, string[]>;
+  warmupStreakDays: number;
+  lastWarmupEpochDay: number;
 
   // Onboarding & Help
   hasCompletedOnboarding: boolean;
@@ -140,7 +170,7 @@ export const SETTINGS_STORAGE_KEY = 'music_practice_settings_v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'system',
-  accentPreset: 'cobalt',
+  accentPreset: 'lake-placid-blue',
   highContrastStaff: true,
   keepScreenOn: true,
 
@@ -149,6 +179,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showGhostHand: true,
   showFingerNumbers: true,
   colorCodeFingers: true,
+  showUpcomingNotes: true,
+  upcomingNoteIntensity: 0.7,
+  upcomingLookAheadSec: 1.5,
+  showNextNoteGuide: true,
+  showViolinFingerTapes: true,
   showPianoKeyLabels: true,
   showPianoFallingNotes: true,
   pianoKeyCount: 61,
@@ -160,6 +195,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   isFretboardPerspective: true,
   fretboardZoom: 1.0,
   guitarStyle: 'ELECTRIC',
+  bassStringCount: 4,
+  ukuleleTuningMode: 'HIGH_G',
+  harmonicaKey: 'C',
   drumLookaheadBeats: 4,
 
   preferredInputSource: 'MICROPHONE',
@@ -186,6 +224,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastFreezeAwardMilestone: 0,
   totalXp: 0,
   totalCompletedDrills: 0,
+  completedSkillDrillsByInstrument: {},
+  warmupStreakDays: 0,
+  lastWarmupEpochDay: 0,
 
   hasCompletedOnboarding: false,
 };
@@ -203,7 +244,7 @@ interface MusicPracticeDB extends DBSchema {
   };
   kv: {
     key: string;
-    value: AppSettings;
+    value: unknown;
   };
   drillStats: {
     key: string;
@@ -263,7 +304,11 @@ export function loadSettingsSync(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      accentPreset: normalizeAccentPreset(parsed.accentPreset),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -273,9 +318,13 @@ export async function loadSettings(): Promise<AppSettings> {
   const local = loadSettingsSync();
   try {
     const db = await getDb();
-    const saved = await db.get('kv', 'settings');
-    if (saved) {
-      const merged = { ...DEFAULT_SETTINGS, ...saved };
+    const saved = (await db.get('kv', 'settings')) as Partial<AppSettings> | undefined;
+    if (saved && typeof saved === 'object' && 'themeMode' in saved) {
+      const merged: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        ...saved,
+        accentPreset: normalizeAccentPreset(saved.accentPreset),
+      };
       try {
         localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
       } catch {
@@ -299,11 +348,69 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
   await db.put('kv', settings, 'settings');
 }
 
+export const WATCHED_FOLDER_KV_KEY = 'watched_folder_handle';
+
+export async function getWatchedFolderHandle(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const db = await getDb();
+    const raw = await db.get('kv', WATCHED_FOLDER_KV_KEY);
+    if (raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'directory') {
+      return raw as FileSystemDirectoryHandle;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWatchedFolderHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  const db = await getDb();
+  await db.put('kv', handle, WATCHED_FOLDER_KV_KEY);
+}
+
+export async function clearWatchedFolderHandle(): Promise<void> {
+  const db = await getDb();
+  await db.delete('kv', WATCHED_FOLDER_KV_KEY);
+}
+
+export async function getKvValue<T>(key: string): Promise<T | null> {
+  try {
+    const db = await getDb();
+    const val = await db.get('kv', key);
+    return val !== undefined ? (val as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setKvValue<T>(key: string, value: T): Promise<void> {
+  const db = await getDb();
+  await db.put('kv', value, key);
+}
+
+export async function deleteKvValue(key: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('kv', key);
+}
+
+export function isValidInstrumentType(v: unknown): v is InstrumentType {
+  return (
+    v === 'GUITAR' ||
+    v === 'BASS' ||
+    v === 'UKULELE' ||
+    v === 'VIOLIN' ||
+    v === 'MANDOLIN' ||
+    v === 'HARMONICA' ||
+    v === 'VOCALS' ||
+    v === 'PIANO' ||
+    v === 'DRUMS'
+  );
+}
+
 export function normalizeStoredScore(raw: Partial<StoredScore> & { id: string }): StoredScore {
-  const fallbackInst: InstrumentType =
-    raw.instrument === 'PIANO' || raw.instrument === 'DRUMS' ? raw.instrument : 'GUITAR';
+  const fallbackInst: InstrumentType = isValidInstrumentType(raw.instrument) ? raw.instrument : 'GUITAR';
   const instruments = Array.isArray(raw.instruments) && raw.instruments.length > 0
-    ? raw.instruments.filter((i): i is InstrumentType => i === 'GUITAR' || i === 'PIANO' || i === 'DRUMS')
+    ? raw.instruments.filter(isValidInstrumentType)
     : [fallbackInst];
 
   return {
@@ -320,12 +427,14 @@ export function normalizeStoredScore(raw: Partial<StoredScore> & { id: string })
     lastPracticedAtEpochMs: typeof raw.lastPracticedAtEpochMs === 'number' ? raw.lastPracticedAtEpochMs : null,
     fileBytes: raw.fileBytes instanceof ArrayBuffer ? raw.fileBytes : null,
     alphaTex: typeof raw.alphaTex === 'string' ? raw.alphaTex : null,
+    sourceFileName: typeof raw.sourceFileName === 'string' ? raw.sourceFileName : null,
+    sourceFileSize: typeof raw.sourceFileSize === 'number' ? raw.sourceFileSize : null,
+    sourceFileLastModified: typeof raw.sourceFileLastModified === 'number' ? raw.sourceFileLastModified : null,
   };
 }
 
 export function normalizeStoredSession(raw: Partial<StoredPracticeSession> & { id: string }): StoredPracticeSession {
-  const inst: InstrumentType =
-    raw.instrument === 'PIANO' || raw.instrument === 'DRUMS' ? raw.instrument : 'GUITAR';
+  const inst: InstrumentType = isValidInstrumentType(raw.instrument) ? raw.instrument : 'GUITAR';
   return {
     id: String(raw.id),
     songId: typeof raw.songId === 'string' ? raw.songId : null,
@@ -340,6 +449,11 @@ export function normalizeStoredSession(raw: Partial<StoredPracticeSession> & { i
     missCount: typeof raw.missCount === 'number' ? raw.missCount : undefined,
     maxCombo: typeof raw.maxCombo === 'number' ? raw.maxCombo : undefined,
     barHeatmapData: typeof raw.barHeatmapData === 'string' ? raw.barHeatmapData : undefined,
+    profileId: typeof raw.profileId === 'string' && raw.profileId.trim() ? raw.profileId.trim() : undefined,
+    playbackSpeed:
+      typeof raw.playbackSpeed === 'number' && Number.isFinite(raw.playbackSpeed) && raw.playbackSpeed > 0
+        ? raw.playbackSpeed
+        : undefined,
   };
 }
 
@@ -397,6 +511,18 @@ export async function putSessions(items: StoredPracticeSession[]): Promise<void>
 export async function clearSessions(): Promise<void> {
   const db = await getDb();
   await db.clear('sessions');
+}
+
+export async function clearSessionsForProfile(profileId: string): Promise<void> {
+  const db = await getDb();
+  const all = await db.getAll('sessions');
+  const toDelete = all.filter((s) => (s.profileId ?? 'default') === profileId).map((s) => s.id);
+  if (toDelete.length === 0) return;
+  const tx = db.transaction('sessions', 'readwrite');
+  for (const id of toDelete) {
+    void tx.store.delete(id);
+  }
+  await tx.done;
 }
 
 export async function getAllDrillStats(): Promise<DrillItemStatRecord[]> {

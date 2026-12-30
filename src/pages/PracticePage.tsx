@@ -43,9 +43,12 @@ import {
   type HitWindowConfig,
   type PracticeMode,
 } from '../engine/practiceModels';
+import { getPitchFrequencyRange } from '../engine/PitchDetector';
 import { WaitModeController } from '../engine/WaitModeController';
 import { playMetronomeClick, WebAudioInputManager } from '../engine/WebAudioInputManager';
 import { isWebMidiSupported, WebMidiManager } from '../engine/WebMidiManager';
+import { ACHIEVEMENT_IDS } from '../learn/learnEngines';
+import { resolveFrettedProfileId } from '../music/frettedProfiles';
 import { PlaybackClock } from '../music/playbackClock';
 import { midiNoteName } from '../music/playAlongExtractor';
 import {
@@ -54,28 +57,34 @@ import {
   type TrackCategory,
   type TrackPlayAlongTimeline,
 } from '../music/playAlongModels';
-import type { AppSettings, StoredScore } from '../storage/db';
+import { detectTuningAndCapoBadge } from '../music/tuningDetector';
+import type { AppSettings, BassStringCount, InstrumentType, StoredScore } from '../storage/db';
 import { formatDurationSeconds } from '../utils/dateFormatter';
 import { resolvePracticeNotationConfig, type ResolvedTheme } from '../utils/practiceLayout';
 
 export interface SessionLogExtras {
+  instrument?: InstrumentType;
   accuracyPercent?: number;
   perfectCount?: number;
   goodCount?: number;
   missCount?: number;
   maxCombo?: number;
   barHeatmapData?: string;
+  playbackSpeed?: number;
 }
 
 export interface BossBarLaunchRequest {
   barNumber: number;
+  barEndNumber?: number;
   startSpeed: number;
+  mode?: PracticeMode;
   token: number;
 }
 
 interface PracticePageProps {
   score: StoredScore | null;
   settings: AppSettings;
+  activeProfileName: string;
   isFocusMode: boolean;
   bossBarLaunch?: BossBarLaunchRequest | null;
   onFocusModeChange: (focus: boolean) => void;
@@ -83,12 +92,14 @@ interface PracticePageProps {
   onUnlockSkillAchievement: (id: string, value?: number) => Promise<void>;
   onOpenLibrary: () => void;
   onOpenHelp: () => void;
+  onSocialShare?: () => void;
   onLogSession: (durationSeconds: number, bpm: number, extras?: SessionLogExtras) => Promise<void>;
 }
 
 export function PracticePage({
   score,
   settings,
+  activeProfileName,
   isFocusMode,
   bossBarLaunch,
   onFocusModeChange,
@@ -96,6 +107,7 @@ export function PracticePage({
   onUnlockSkillAchievement,
   onOpenLibrary,
   onOpenHelp,
+  onSocialShare,
   onLogSession,
 }: PracticePageProps) {
   const stageRef = useRef<AlphaTabStageHandle | null>(null);
@@ -108,11 +120,14 @@ export function PracticePage({
   const prevTickRef = useRef(0);
   const playbackClockRef = useRef(new PlaybackClock());
   const lastDisplaySecRef = useRef(-1);
+  const liveDetectedNoteRef = useRef<DetectedNote | null>(null);
 
   const [tracks, setTracks] = useState<AlphaTabTrackInfo[]>([]);
   const [barRanges, setBarRanges] = useState<BarTickRange[]>([]);
   const [timelines, setTimelines] = useState<Record<number, TrackPlayAlongTimeline>>({});
   const [activeTrackIndex, setActiveTrackIndex] = useState(0);
+  const [instrumentOverride, setInstrumentOverride] = useState<TrackCategory | null>(null);
+  const [bassStringOverride, setBassStringOverride] = useState<BassStringCount | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState(settings.defaultPlaySpeed);
   const [baseBpm, setBaseBpm] = useState(score?.bpm ?? 100);
   const [isLooping, setIsLooping] = useState(false);
@@ -155,11 +170,30 @@ export function PracticePage({
   const [goodCount, setGoodCount] = useState(0);
   const [missCount, setMissCount] = useState(0);
   const [arcadeSummary, setArcadeSummary] = useState<ArcadeSessionSummary | null>(null);
+  const [summaryContext, setSummaryContext] = useState<{
+    mode: 'ARCADE' | 'BOSS_BAR';
+    barStart: number;
+    barEnd: number;
+    speed: number;
+  }>({ mode: 'ARCADE', barStart: 1, barEnd: 1, speed: settings.defaultPlaySpeed });
 
   const midiSupported = isWebMidiSupported();
   const activeTrack = tracks[activeTrackIndex] ?? tracks[0];
   const activeTimeline = timelines[activeTrack?.index ?? activeTrackIndex];
-  const activeCategory: TrackCategory = activeTimeline?.category ?? activeTrack?.category ?? (score?.instrument ?? settings.defaultInstrument);
+  const detectedCategory: TrackCategory = activeTimeline?.category ?? activeTrack?.category ?? (score?.instrument ?? settings.defaultInstrument);
+  const activeCategory: TrackCategory = instrumentOverride ?? detectedCategory;
+  const effectiveBassStrings: BassStringCount =
+    bassStringOverride ??
+    (activeCategory === 'BASS' && activeTimeline?.fretboard?.stringCount === 5
+      ? 5
+      : activeCategory === 'BASS' && activeTimeline?.fretboard?.stringCount === 4
+        ? 4
+        : settings.bassStringCount);
+  const activeFrettedProfileId = resolveFrettedProfileId(
+    activeCategory,
+    bassStringOverride ?? activeTimeline?.fretboard?.stringCount,
+    effectiveBassStrings
+  );
   const effectiveBpm = Math.round(baseBpm * playbackSpeed);
   const abLoopTickRange = abLoopBarA !== null && abLoopBarB !== null
     ? abLoopRef.current.resolveTickRange(barRanges)
@@ -175,6 +209,8 @@ export function PracticePage({
     countInEnabled,
     countInClickEnabled,
     activeMidiNotes,
+    activeCategory,
+    isMicListening,
     barRanges,
     scoreTitle: score?.title ?? 'Practice Session',
   });
@@ -188,6 +224,8 @@ export function PracticePage({
     countInEnabled,
     countInClickEnabled,
     activeMidiNotes,
+    activeCategory,
+    isMicListening,
     barRanges,
     scoreTitle: score?.title ?? 'Practice Session',
   };
@@ -228,6 +266,7 @@ export function PracticePage({
   };
 
   const handleDetectedNote = (note: DetectedNote) => {
+    liveDetectedNoteRef.current = note;
     setDetectedNote(note);
     const live = liveRef.current;
     if (live.isTunerOpen) return;
@@ -245,7 +284,16 @@ export function PracticePage({
         live.effectiveBpm,
         live.hitWindow
       );
-      if (grade) syncArcadeStats();
+      if (grade) {
+        syncArcadeStats();
+        if (
+          (grade === 'PERFECT' || grade === 'GOOD') &&
+          live.activeCategory === 'HARMONICA' &&
+          live.isMicListening
+        ) {
+          void onUnlockSkillAchievement(ACHIEVEMENT_IDS.BLUES_HARP, arcadeRef.current.comboStreak);
+        }
+      }
     }
   };
 
@@ -277,10 +325,29 @@ export function PracticePage({
   }, []);
 
   useEffect(() => {
+    setInstrumentOverride(null);
+    setBassStringOverride(null);
+  }, [score?.id]);
+
+  useEffect(() => {
     audioMgrRef.current?.setMode(
       isTunerOpen ? 'CHROMATIC_TUNER' : activeCategory === 'DRUMS' ? 'DRUMS' : 'PITCH'
     );
-  }, [isTunerOpen, activeCategory]);
+    const range = getPitchFrequencyRange(
+      isTunerOpen &&
+        activeCategory !== 'UKULELE' &&
+        activeCategory !== 'BASS' &&
+        activeCategory !== 'VIOLIN' &&
+        activeCategory !== 'MANDOLIN' &&
+        activeCategory !== 'HARMONICA' &&
+        activeCategory !== 'VOCALS'
+        ? 'OTHER'
+        : activeCategory,
+      settings.ukuleleTuningMode,
+      effectiveBassStrings
+    );
+    audioMgrRef.current?.setPitchRange(range.minFreqHz, range.maxFreqHz, range.windowSize);
+  }, [isTunerOpen, activeCategory, settings.ukuleleTuningMode, effectiveBassStrings]);
 
   // Live sync Settings screen changes into Practice DSP & mode engines
   useEffect(() => {
@@ -307,25 +374,32 @@ export function PracticePage({
   useEffect(() => {
     if (!bossBarLaunch) return;
     const barIdx = Math.max(0, bossBarLaunch.barNumber - 1);
-    abLoopRef.current.setLoopRange(barIdx, barIdx);
+    const endIdx = Math.max(barIdx, (bossBarLaunch.barEndNumber ?? bossBarLaunch.barNumber) - 1);
+    const targetMode: PracticeMode = bossBarLaunch.mode ?? 'AB_LOOP';
+    abLoopRef.current.setLoopRange(barIdx, endIdx);
     abLoopRef.current.startSpeed = bossBarLaunch.startSpeed;
-    abLoopRef.current.autoBumpEnabled = true;
+    abLoopRef.current.autoBumpEnabled = targetMode === 'AB_LOOP';
     setAbLoopBarA(barIdx);
-    setAbLoopBarB(barIdx);
+    setAbLoopBarB(endIdx);
     setAbLoopStartSpeed(bossBarLaunch.startSpeed);
-    setAbLoopAutoBump(true);
-    setPracticeMode('AB_LOOP');
-    setIsLooping(true);
+    setAbLoopAutoBump(targetMode === 'AB_LOOP');
+    setPracticeMode(targetMode);
+    setIsLooping(targetMode === 'AB_LOOP');
     setPlaybackSpeed(bossBarLaunch.startSpeed);
   }, [bossBarLaunch?.token]);
 
-  // Rebuild Wait & Arcade targets when track/score/split changes
+  // Rebuild Wait & Arcade targets when track/score/split/tuning changes
   useEffect(() => {
-    const targets = buildExpectedBeatTargets(activeTimeline, barRanges, settings.pianoSplitMode);
+    const targets = buildExpectedBeatTargets(
+      activeTimeline,
+      barRanges,
+      settings.pianoSplitMode,
+      settings.ukuleleTuningMode
+    );
     waitCtrlRef.current.setTargets(targets, currentTick);
     arcadeRef.current.setTargets(targets);
     syncArcadeStats();
-  }, [activeTimeline, barRanges, settings.pianoSplitMode]);
+  }, [activeTimeline, barRanges, settings.pianoSplitMode, settings.ukuleleTuningMode]);
 
   const cancelCountIn = () => {
     if (countInTimerRef.current) {
@@ -379,6 +453,7 @@ export function PracticePage({
   const toggleMic = async () => {
     if (isMicListening) {
       audioMgrRef.current?.stop();
+      liveDetectedNoteRef.current = null;
       setIsMicListening(false);
     } else {
       const ok = await audioMgrRef.current?.start(
@@ -396,24 +471,58 @@ export function PracticePage({
     }
   };
 
+  const evaluateSectionAchievements = async (accuracyPercent: number) => {
+    if (activeCategory === 'BASS' && accuracyPercent >= 85) {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.LOW_END_FOUNDATION, 1);
+    }
+    if (activeCategory === 'UKULELE') {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.ISLAND_VIBES, 1);
+    }
+    if (activeCategory === 'VIOLIN' && !settings.showViolinFingerTapes) {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.NO_FRETS_NO_PROBLEM, 1);
+    }
+    if (activeCategory === 'MANDOLIN') {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.DOUBLE_COURSE, 1);
+    }
+    if (activeCategory === 'VOCALS' && accuracyPercent >= 85) {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.PITCH_PERFECT, 1);
+    }
+    if (!settings.showNextNoteGuide && !settings.showGhostHand) {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.GHOST_BUSTER, 1);
+    }
+    if (tuningCapoBadge !== null) {
+      await onUnlockSkillAchievement(ACHIEVEMENT_IDS.CHAMELEON, 1);
+    }
+  };
+
   const handleScoreFinished = async () => {
+    const loggedInstrument: InstrumentType =
+      activeCategory !== 'OTHER' ? activeCategory : settings.defaultInstrument;
     if (practiceMode === 'ARCADE' && (isMicListening || isMidiConnected || perfectCount + goodCount + missCount > 0)) {
       const summary = arcadeRef.current.buildSummary(score?.title ?? 'Practice Session', barRanges);
+      setSummaryContext({
+        mode: 'ARCADE',
+        barStart: 1,
+        barEnd: Math.max(1, barRanges.length),
+        speed: playbackSpeed,
+      });
       setArcadeSummary(summary);
       await onLogSession(Math.max(30, Math.round(currentMs / 1000)), effectiveBpm, {
+        instrument: loggedInstrument,
         accuracyPercent: summary.accuracyPercent,
         perfectCount: summary.perfectCount,
         goodCount: summary.goodCount,
         missCount: summary.missCount,
         maxCombo: summary.maxCombo,
         barHeatmapData: ArcadeScoringEngine.serializeBarHeatmap(summary.barHeatmap),
+        playbackSpeed,
       });
       if (summary.missCount === 0 && summary.perfectCount + summary.goodCount >= 5) {
-        await onUnlockSkillAchievement('clean_sweep', 1);
+        await onUnlockSkillAchievement(ACHIEVEMENT_IDS.CLEAN_SWEEP, 1);
       }
-      if (!settings.showGhostHand && !settings.showFingerNumbers) {
-        await onUnlockSkillAchievement('ghost_buster', 1);
-      }
+      await evaluateSectionAchievements(summary.accuracyPercent);
+    } else {
+      await evaluateSectionAchievements(0);
     }
   };
 
@@ -480,20 +589,46 @@ export function PracticePage({
   const handleLog = async () => {
     const secs = Math.max(60, Math.round(currentMs / 1000));
     const summary = arcadeRef.current.buildSummary(score?.title ?? 'Practice Session', barRanges);
+    const loggedInstrument: InstrumentType =
+      activeCategory !== 'OTHER' ? activeCategory : settings.defaultInstrument;
     await onLogSession(secs, effectiveBpm, {
+      instrument: loggedInstrument,
       accuracyPercent: summary.accuracyPercent,
       perfectCount: summary.perfectCount,
       goodCount: summary.goodCount,
       missCount: summary.missCount,
       maxCombo: summary.maxCombo,
       barHeatmapData: ArcadeScoringEngine.serializeBarHeatmap(summary.barHeatmap),
+      playbackSpeed,
     });
+    await evaluateSectionAchievements(summary.accuracyPercent);
     setLoggedToast(`Logged ${formatDurationSeconds(secs)} • ${effectiveBpm} BPM`);
     window.setTimeout(() => setLoggedToast(null), 2400);
   };
 
+  const handleOpenBossBarSummary = () => {
+    const summary = arcadeRef.current.buildSummary(score?.title ?? 'Practice Session', barRanges);
+    const barStart = (abLoopBarA ?? 0) + 1;
+    const barEnd = Math.max(barStart, (abLoopBarB ?? abLoopBarA ?? 0) + 1);
+    setSummaryContext({
+      mode: practiceMode === 'AB_LOOP' ? 'BOSS_BAR' : 'ARCADE',
+      barStart,
+      barEnd,
+      speed: playbackSpeed,
+    });
+    setArcadeSummary(summary);
+  };
+
   const isHybrid = settings.practiceLayoutMode === 'HYBRID';
-  const isNotedropHybrid = isHybrid && (activeCategory === 'GUITAR' || activeCategory === 'BASS');
+  const isFretboardTrack =
+    activeCategory === 'GUITAR' ||
+    activeCategory === 'BASS' ||
+    activeCategory === 'UKULELE' ||
+    activeCategory === 'VIOLIN' ||
+    activeCategory === 'MANDOLIN';
+  const isHarmonica = activeCategory === 'HARMONICA';
+  const isVocals = activeCategory === 'VOCALS';
+  const isNotedropHybrid = isHybrid && isFretboardTrack;
   const resolvedNotation = resolvePracticeNotationConfig({
     showSheetMusic: settings.showSheetMusic,
     showTablature: settings.showTablature,
@@ -502,11 +637,38 @@ export function PracticePage({
     activeCategory,
   });
   const effectiveShowScore = isNotedropHybrid
-    ? (settings.showScorePanel && settings.showSheetMusic && !settings.showTablature)
-    : (settings.showScorePanel && resolvedNotation.isNotationVisible);
-  const effectiveShowVisualizer = isNotedropHybrid || settings.showVisualizerPanel || !effectiveShowScore;
+    ? (activeCategory === 'VIOLIN' || activeCategory === 'MANDOLIN'
+        ? (settings.showScorePanel && settings.showSheetMusic)
+        : (settings.showScorePanel && settings.showSheetMusic && !settings.showTablature))
+    : (isHarmonica || isVocals) && isHybrid
+      ? (settings.showScorePanel && settings.showSheetMusic)
+      : (settings.showScorePanel && resolvedNotation.isNotationVisible);
+  const effectiveShowVisualizer = isNotedropHybrid || isHarmonica || isVocals || settings.showVisualizerPanel || !effectiveShowScore;
   const useSideBySideDrums = !isHybrid && isLandscapeWide && activeCategory === 'DRUMS' && effectiveShowScore && effectiveShowVisualizer;
-  const vizTitle = activeCategory === 'GUITAR' ? 'Fretboard' : activeCategory === 'BASS' ? 'Bass Fretboard' : activeCategory === 'PIANO' ? 'Piano' : activeCategory === 'DRUMS' ? 'Drum Highway' : 'Visualizer';
+  const tuningCapoBadge = detectTuningAndCapoBadge({
+    category: activeCategory,
+    tuningMidiPitches: activeTimeline?.fretboard?.tuningMidiPitches,
+    capo: activeTimeline?.fretboard?.capo,
+  });
+  const vizTitle = activeCategory === 'GUITAR'
+    ? 'Fretboard'
+    : activeCategory === 'BASS'
+      ? `Bass (${effectiveBassStrings}-String)`
+      : activeCategory === 'UKULELE'
+        ? 'Ukulele Fretboard'
+        : activeCategory === 'VIOLIN'
+          ? 'Violin Fingerboard'
+          : activeCategory === 'MANDOLIN'
+            ? 'Mandolin Fretboard'
+            : activeCategory === 'HARMONICA'
+              ? `Harmonica (Key of ${settings.harmonicaKey})`
+              : activeCategory === 'VOCALS'
+                ? 'Vocals Pitch Line'
+                : activeCategory === 'PIANO'
+                  ? 'Piano'
+                  : activeCategory === 'DRUMS'
+                    ? 'Drum Highway'
+                    : 'Visualizer';
 
   const scoreNode = !score ? (
     <div className="card" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -574,29 +736,52 @@ export function PracticePage({
           if (tick >= 0) {
             // Detect A-B loop wrap-around for auto speed trainer
             if (practiceMode === 'AB_LOOP' && abLoopTickRange && prevTickRef.current > abLoopTickRange[0] + 240 && tick < prevTickRef.current - 240) {
-              const acc = arcadeRef.current.accuracyPercentForBarRange(abLoopRef.current.barAIndex!, abLoopRef.current.barBIndex!);
+              const barA = abLoopRef.current.barAIndex!;
+              const barB = abLoopRef.current.barBIndex!;
+              const acc = arcadeRef.current.accuracyPercentForBarRange(barA, barB);
+              const loopSummary = arcadeRef.current.buildSummary(score?.title ?? 'Practice Session', barRanges);
               const res = abLoopRef.current.onLoopCompleted(acc, playbackSpeed);
+              if (loopSummary.perfectCount + loopSummary.goodCount + loopSummary.missCount > 0 && acc >= 80) {
+                const loggedInstrument: InstrumentType =
+                  activeCategory !== 'OTHER' ? activeCategory : settings.defaultInstrument;
+                void onLogSession(Math.max(15, Math.round(currentMs / 1000)), effectiveBpm, {
+                  instrument: loggedInstrument,
+                  accuracyPercent: acc,
+                  perfectCount: loopSummary.perfectCount,
+                  goodCount: loopSummary.goodCount,
+                  missCount: loopSummary.missCount,
+                  maxCombo: loopSummary.maxCombo,
+                  playbackSpeed,
+                });
+              }
+              if (res.didBumpSpeed && res.nextSpeed >= 0.99) {
+                setSummaryContext({
+                  mode: 'BOSS_BAR',
+                  barStart: barA + 1,
+                  barEnd: Math.max(barA + 1, barB + 1),
+                  speed: playbackSpeed,
+                });
+                setArcadeSummary(loopSummary);
+              }
               arcadeRef.current.reset();
               syncArcadeStats();
               setPlaybackSpeed(res.nextSpeed);
               if (res.didBumpSpeed && abLoopRef.current.startSpeed <= 0.55 && res.nextSpeed >= 0.99) {
-                void onUnlockSkillAchievement('speed_demon', 1);
+                void onUnlockSkillAchievement(ACHIEVEMENT_IDS.SPEED_DEMON, 1);
               }
-              if (res.didBumpSpeed && !settings.showGhostHand && !settings.showFingerNumbers) {
-                void onUnlockSkillAchievement('ghost_buster', 1);
-              }
+              void evaluateSectionAchievements(acc);
               playbackClockRef.current.snapTo(Math.max(0, ms), tick, perfNow);
               setClockVersion((v) => v + 1);
             }
             prevTickRef.current = tick;
             liveRef.current.currentTick = tick;
 
-            // Guitar/Bass Three.js & Floating Tab Strip read playbackClockRef directly in rAF;
-            // only bump React state on explicit seeks or for non-fretboard visualizers (Piano/Drums).
+            // Guitar/Bass/Ukulele/Violin/Harmonica read playbackClockRef directly in rAF;
+            // only bump React state on explicit seeks or for non-rAF visualizers (Piano/Drums).
             if (isSeek) {
               setClockVersion((v) => v + 1);
               setCurrentTick(tick);
-            } else if (activeCategory !== 'GUITAR' && activeCategory !== 'BASS') {
+            } else if (!isFretboardTrack && !isHarmonica && !isVocals) {
               setCurrentTick(tick);
             }
 
@@ -612,7 +797,6 @@ export function PracticePage({
     </div>
   );
 
-  const isFretboardTrack = activeCategory === 'GUITAR' || activeCategory === 'BASS';
   const visualizerNode = (
     <div
       className="practice-visualizer-frame"
@@ -630,14 +814,37 @@ export function PracticePage({
         isPlaying={isPlaying}
         showTabOverlay={isNotedropHybrid && settings.showTablature}
         resolvedTheme={resolvedTheme}
+        accentPreset={settings.accentPreset}
         guitarStyle={settings.guitarStyle}
         onGuitarStyleChange={(guitarStyle) => onUpdateSettings({ guitarStyle })}
+        bassStringCount={effectiveBassStrings}
+        frettedProfileId={activeFrettedProfileId}
+        onBassStringCountChange={(count) => {
+          setBassStringOverride(count);
+          onUpdateSettings({ bassStringCount: count });
+        }}
+        ukuleleTuningMode={settings.ukuleleTuningMode}
+        onUkuleleTuningModeChange={(ukuleleTuningMode) => onUpdateSettings({ ukuleleTuningMode })}
+        harmonicaKey={settings.harmonicaKey}
+        onHarmonicaKeyChange={(harmonicaKey) => onUpdateSettings({ harmonicaKey })}
+        showViolinFingerTapes={settings.showViolinFingerTapes}
+        onShowViolinFingerTapesChange={(showViolinFingerTapes) => onUpdateSettings({ showViolinFingerTapes })}
+        showGhostHand={settings.showGhostHand}
+        showFingerNumbers={settings.showFingerNumbers}
+        colorCodeFingers={settings.colorCodeFingers}
+        showUpcomingNotes={settings.showUpcomingNotes}
+        upcomingNoteIntensity={settings.upcomingNoteIntensity}
+        upcomingLookAheadSec={settings.upcomingLookAheadSec}
+        showNextNoteGuide={settings.showNextNoteGuide}
         pianoSplitMode={settings.pianoSplitMode}
         pianoKeyCount={settings.pianoKeyCount}
         showPianoFallingNotes={settings.showPianoFallingNotes}
         showPianoKeyLabels={settings.showPianoKeyLabels}
         drumLookaheadBeats={settings.drumLookaheadBeats}
         enabledDrumLanes={enabledDrumLanes}
+        liveDetectedNoteRef={liveDetectedNoteRef}
+        isMicListening={isMicListening}
+        onToggleMic={() => void toggleMic()}
       />
     </div>
   );
@@ -667,7 +874,7 @@ export function PracticePage({
           <div className="practice-topbar-row1">
             <div className="practice-topbar-info">
               <div className="practice-topbar-title">
-                {score?.title ?? 'Practice Studio'}
+                {score?.title ?? 'MADDS'}
               </div>
               <div className="practice-topbar-meta tabular-nums">
                 {effectiveBpm} BPM • {playbackSpeed.toFixed(1)}x • {formatDurationSeconds(currentMs / 1000)}
@@ -700,6 +907,11 @@ export function PracticePage({
                 <Layers size={14} />
                 <span>{activeTrack?.name ?? 'Tracks'}</span>
               </button>
+              {tuningCapoBadge && (
+                <span className="tuning-capo-pill" title="Alternate tuning or capo offset">
+                  {tuningCapoBadge}
+                </span>
+              )}
             </div>
 
             <div className="practice-topbar-tools">
@@ -770,8 +982,15 @@ export function PracticePage({
                   <SkipForward size={13} /> Skip
                 </button>
               )}
+              {practiceMode === 'AB_LOOP' && abLoopBarA !== null && (
+                <button className="chip" onClick={handleOpenBossBarSummary}>
+                  Share Loop
+                </button>
+              )}
               {practiceMode === 'ARCADE' && (perfectCount + goodCount + missCount > 0) && (
-                <span className="badge tabular-nums">x{comboStreak} • {Math.round(arcadeRef.current.currentAccuracyPercent())}%</span>
+                <button className="chip tabular-nums" onClick={handleOpenBossBarSummary}>
+                  x{comboStreak} • {Math.round(arcadeRef.current.currentAccuracyPercent())}%
+                </button>
               )}
               {detectedNote && isMicListening && (
                 <span className="badge tabular-nums" style={{ color: 'var(--primary)' }}>
@@ -868,6 +1087,15 @@ export function PracticePage({
           isMidiConnected={isMidiConnected}
           midiDeviceName={midiDeviceName}
           isAudioSuspended={isAudioSuspended}
+          activeCategory={activeCategory}
+          bassStringCount={effectiveBassStrings}
+          ukuleleTuningMode={settings.ukuleleTuningMode}
+          onUkuleleTuningModeChange={(ukuleleTuningMode) => onUpdateSettings({ ukuleleTuningMode })}
+          harmonicaKey={settings.harmonicaKey}
+          onHarmonicaKeyChange={(harmonicaKey) => onUpdateSettings({ harmonicaKey })}
+          onTunerPresetRangeChange={(range) => {
+            audioMgrRef.current?.setPitchRange(range.minFreqHz, range.maxFreqHz, range.windowSize);
+          }}
           onUnlockAudio={() => void audioMgrRef.current?.unlockAudio()}
           onClose={() => setIsTunerOpen(false)}
         />
@@ -876,6 +1104,14 @@ export function PracticePage({
       {arcadeSummary && (
         <ArcadeSummaryModal
           summary={arcadeSummary}
+          instrumentLabel={activeCategory.charAt(0) + activeCategory.slice(1).toLowerCase()}
+          playbackSpeed={summaryContext.speed}
+          barStart={summaryContext.barStart}
+          barEnd={summaryContext.barEnd}
+          mode={summaryContext.mode}
+          challengerName={activeProfileName}
+          accentPreset={settings.accentPreset}
+          onSocialShare={onSocialShare}
           onPracticeBar={handlePracticeBarFromHeatmap}
           onClose={() => setArcadeSummary(null)}
         />
@@ -893,21 +1129,81 @@ export function PracticePage({
                 <button className="icon-btn" onClick={() => setShowTracksModal(false)}><X size={18} /></button>
               </div>
             </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)' }}>Instrument Mode</div>
+              <div className="chip-row">
+                <button
+                  className={`chip ${instrumentOverride === null && bassStringOverride === null ? 'active' : ''}`}
+                  onClick={() => {
+                    setInstrumentOverride(null);
+                    setBassStringOverride(null);
+                  }}
+                >
+                  Auto ({detectedCategory === 'BASS'
+                    ? `Bass ${activeTimeline?.fretboard?.stringCount === 5 ? 5 : 4}-Str`
+                    : detectedCategory.charAt(0) + detectedCategory.slice(1).toLowerCase()})
+                </button>
+                <button
+                  className={`chip ${instrumentOverride === 'GUITAR' ? 'active' : ''}`}
+                  onClick={() => { setInstrumentOverride('GUITAR'); setBassStringOverride(null); }}
+                >
+                  Guitar
+                </button>
+                <button
+                  className={`chip ${instrumentOverride === 'BASS' && effectiveBassStrings === 4 ? 'active' : ''}`}
+                  onClick={() => {
+                    setInstrumentOverride('BASS');
+                    setBassStringOverride(4);
+                    onUpdateSettings({ bassStringCount: 4 });
+                  }}
+                >
+                  Bass (4-String)
+                </button>
+                <button
+                  className={`chip ${instrumentOverride === 'BASS' && effectiveBassStrings === 5 ? 'active' : ''}`}
+                  onClick={() => {
+                    setInstrumentOverride('BASS');
+                    setBassStringOverride(5);
+                    onUpdateSettings({ bassStringCount: 5 });
+                  }}
+                >
+                  Bass (5-String)
+                </button>
+                {(['UKULELE', 'VIOLIN', 'MANDOLIN', 'HARMONICA', 'VOCALS', 'PIANO', 'DRUMS'] as TrackCategory[]).map((cat) => (
+                  <button
+                    key={cat}
+                    className={`chip ${instrumentOverride === cat ? 'active' : ''}`}
+                    onClick={() => { setInstrumentOverride(cat); setBassStringOverride(null); }}
+                  >
+                    {cat.charAt(0) + cat.slice(1).toLowerCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
             {tracks.length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>Load a score to view its tracks.</p>
             ) : (
               tracks.map((track) => (
                 <div key={track.index} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                    <button
-                      className={`chip ${activeTrackIndex === track.index ? 'active' : ''}`}
-                      onClick={() => {
-                        setActiveTrackIndex(track.index);
-                        setShowTracksModal(false);
-                      }}
-                    >
-                      {track.name}
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        className={`chip ${activeTrackIndex === track.index ? 'active' : ''}`}
+                        onClick={() => {
+                          setActiveTrackIndex(track.index);
+                          setInstrumentOverride(null);
+                          setBassStringOverride(null);
+                          setShowTracksModal(false);
+                        }}
+                      >
+                        {track.name}
+                      </button>
+                      <span className="badge">
+                        {track.category === 'BASS' && track.stringCount
+                          ? `Bass ${track.stringCount}-Str`
+                          : track.category.charAt(0) + track.category.slice(1).toLowerCase()}
+                      </span>
+                    </div>
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button className={`chip ${track.isMuted ? 'active' : ''}`} onClick={() => toggleMute(track.index)}>M</button>
                       <button className={`chip ${track.isSolo ? 'active' : ''}`} onClick={() => toggleSolo(track.index)}>S</button>
@@ -943,6 +1239,11 @@ export function PracticePage({
           playbackSpeed={playbackSpeed}
           baseBpm={baseBpm}
           settings={settings}
+          bassStringCount={effectiveBassStrings}
+          onBassStringCountChange={(count) => {
+            setBassStringOverride(count);
+            onUpdateSettings({ bassStringCount: count });
+          }}
           enabledDrumLanes={enabledDrumLanes}
           onSelectPracticeMode={(mode) => { setPracticeMode(mode); setErrorMsg(null); }}
           onSetHitWindow={setHitWindow}

@@ -20,6 +20,16 @@ describe('notedropGeometry', () => {
     }
   });
 
+  it('places ukulele pearl inlays on frets 5, 7, 10, 15 and double dot on 12', () => {
+    for (const fret of [5, 7, 10, 15]) {
+      expect(getFretInlayDots(fret, 'UKULELE')).toEqual([0]);
+    }
+    expect(getFretInlayDots(12, 'UKULELE')).toEqual([-0.22, 0.22]);
+    for (const fret of [0, 1, 2, 3, 4, 6, 8, 9, 11, 13, 14]) {
+      expect(getFretInlayDots(fret, 'UKULELE')).toEqual([]);
+    }
+  });
+
   it('builds a clean orthonormal diagonal basis angled 35–42° from vertical', () => {
     for (const [w, h] of [
       [390, 560],

@@ -1,4 +1,5 @@
-import type { DrillItemStatRecord } from '../storage/db';
+import type { InstrumentType, DrillItemStatRecord } from '../storage/db';
+import type { InstrumentSkillQuestionMeta } from './instrumentSkills';
 import { SpacedRepetitionEngine } from './learnEngines';
 import type { LearnAudioDemo, SymbolDemoKind } from './webSynth';
 
@@ -11,6 +12,7 @@ export type LearnModuleId =
   | 'EAR_TRAINING'
   | 'GRAND_STAFF'
   | 'NOTE_TO_INSTRUMENT'
+  | 'INSTRUMENT_SKILL'
   | 'RECOMMENDED_MIX';
 
 export type TrebleLevel = 'MIDDLE_C_TO_G' | 'FULL_STAFF' | 'LEDGER_LINES';
@@ -37,7 +39,8 @@ export type LearnVisual =
   | { type: 'RHYTHM'; label: string; glyph: string }
   | { type: 'KEY_SIG'; sharps: number; flats: number; accidentalFocus?: '♯' | '♭' | '♮' }
   | { type: 'SYMBOL'; glyph: string; demo: SymbolDemoKind }
-  | { type: 'EAR'; kindLabel: string; badgeText: string; hintSummary: string };
+  | { type: 'EAR'; kindLabel: string; badgeText: string; hintSummary: string }
+  | { type: 'INSTRUMENT_SKILL'; instrument: InstrumentType; subtitle: string; badge: string };
 
 export interface LearnQuestion {
   itemId: string;
@@ -48,6 +51,7 @@ export interface LearnQuestion {
   options: string[];
   correctAnswer: string;
   targetMidi?: number;
+  instrumentSkill?: InstrumentSkillQuestionMeta;
   explainerTitle: string;
   explainerBody: string;
   audioDemo: LearnAudioDemo;
@@ -273,9 +277,10 @@ export function generateCheckpointTest(moduleId: CheckpointModuleDef['id'], coun
 export function generateSpacedRepetitionRound(
   stats: DrillItemStatRecord[],
   count: number = 10,
-  nowEpochMs: number = Date.now()
+  nowEpochMs: number = Date.now(),
+  extraCatalog: LearnQuestion[] = []
 ): LearnQuestion[] {
-  const catalog = allMultipleChoiceCatalog();
+  const catalog = [...allMultipleChoiceCatalog(), ...extraCatalog];
   const byId = new Map(catalog.map((q) => [q.itemId, q]));
   const ordered = SpacedRepetitionEngine.orderByWeakness(stats, nowEpochMs);
   const weak = ordered.filter((s) => s.consecutiveCorrect < 5).map((s) => byId.get(s.itemId)).filter((q): q is LearnQuestion => Boolean(q));

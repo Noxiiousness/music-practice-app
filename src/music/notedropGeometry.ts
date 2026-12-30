@@ -1,12 +1,26 @@
+export type FretboardInlayProfile = 'GUITAR' | 'UKULELE';
+
 const SINGLE_INLAY_FRETS = new Set([3, 5, 7, 9, 15, 17, 19, 21]);
 const DOUBLE_INLAY_FRETS = new Set([12, 24]);
 
+const UKULELE_SINGLE_INLAY_FRETS = new Set([5, 7, 10, 15]);
+const UKULELE_DOUBLE_INLAY_FRETS = new Set([12]);
+
 /**
  * Returns normalized perpendicular offsets in [-0.5, 0.5] for pearl inlay dots
- * on a given fret: single centered dot on 3, 5, 7, 9, 15, 17, 19, 21;
- * double dots on 12 and 24; empty everywhere else (never 11 or 13).
+ * on a given fret:
+ * - GUITAR: single on 3, 5, 7, 9, 15, 17, 19, 21; double on 12, 24.
+ * - UKULELE: single on 5, 7, 10, 15; double on 12 (no dots on 3 or 9).
  */
-export function getFretInlayDots(fret: number): number[] {
+export function getFretInlayDots(
+  fret: number,
+  profile: FretboardInlayProfile = 'GUITAR'
+): number[] {
+  if (profile === 'UKULELE') {
+    if (UKULELE_DOUBLE_INLAY_FRETS.has(fret)) return [-0.22, 0.22];
+    if (UKULELE_SINGLE_INLAY_FRETS.has(fret)) return [0];
+    return [];
+  }
   if (DOUBLE_INLAY_FRETS.has(fret)) return [-0.22, 0.22];
   if (SINGLE_INLAY_FRETS.has(fret)) return [0];
   return [];

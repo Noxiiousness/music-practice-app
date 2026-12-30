@@ -3,28 +3,46 @@ import {
   Award,
   Bolt,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Heart,
   HelpCircle,
+  Image,
+  Link2,
   Mic,
   MicOff,
   Play,
   School,
   Snowflake,
   Sparkles,
+  Swords,
   Timer,
   Volume2,
   X,
   Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { HeadToHeadPanel } from '../components/HeadToHeadPanel';
+import { InstrumentSkillStage } from '../components/InstrumentSkillStage';
 import {
   InteractiveGuitarPad,
   InteractivePianoPad,
   LearnVisualStage,
 } from '../components/LearnNotationSvg';
+import { ProfileBadgePill } from '../components/ProfileSwitcherModal';
 import { QuickMetronomeDroneModal } from '../components/QuickMetronomeDroneModal';
+import type { DetectedNote } from '../engine/audioModels';
+import { getPitchFrequencyRange } from '../engine/PitchDetector';
 import { WebAudioInputManager } from '../engine/WebAudioInputManager';
+import {
+  generateInstrumentSkillRound,
+  generateInstrumentWarmUpRound,
+  getAllInstrumentSkillCatalog,
+  getInstrumentSkillDrills,
+  INSTRUMENT_LABELS,
+  INSTRUMENT_SKILL_ORDER,
+} from '../learn/instrumentSkills';
 import {
   CHECKPOINT_MODULES,
   generateChallengeQueue,
@@ -44,17 +62,25 @@ import {
   StreakEngine,
   XpTierEngine,
 } from '../learn/learnEngines';
+import type { DrumLane } from '../music/playAlongModels';
 import { playAudioDemo, WebRootDrone } from '../learn/webSynth';
+import {
+  shareChallengeLink,
+  shareOrDownloadPngCard,
+} from '../social/challengeShare';
 import type {
   AchievementRecord,
   AppSettings,
   ChallengeRecord,
   DrillItemStatRecord,
+  InstrumentType,
   StoredPracticeSession,
   StoredScore,
   TestCheckpointRecord,
 } from '../storage/db';
+import type { UserProfile } from '../storage/profiles';
 import { formatDateDdMmYyyy } from '../utils/dateFormatter';
+import type { ResolvedTheme } from '../utils/practiceLayout';
 
 type PillarView = 'HUB' | 'LEARN' | 'TEST' | 'CHALLENGE' | 'ACHIEVEMENTS' | 'WARMUP_1' | 'SESSION';
 type SessionKind = 'GUIDED' | 'TEST' | 'BLITZ' | 'SURVIVAL' | 'WARMUP';
@@ -65,6 +91,8 @@ interface ActiveSession {
   checkpointDef?: CheckpointModuleDef;
   title: string;
   instrumentMode: DrillInstrumentMode;
+  skillInstrument?: InstrumentType;
+  drillId?: string;
   questions: LearnQuestion[];
   index: number;
   correct: number;
@@ -92,10 +120,27 @@ interface LearnPageProps {
   settings: AppSettings;
   scores: StoredScore[];
   sessions: StoredPracticeSession[];
+  allSessions: StoredPracticeSession[];
+  activeProfile: UserProfile;
+  profiles: UserProfile[];
+  blitzBestByProfileId: Record<string, number>;
+  launchBlitzToken?: number | null;
   drillStats: DrillItemStatRecord[];
   checkpoints: TestCheckpointRecord[];
   challenges: ChallengeRecord[];
   achievements: AchievementRecord[];
+  onOpenProfileSwitcher: () => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onLogInstrumentDrill: (
+    instrument: InstrumentType,
+    drillId: string,
+    durationSeconds: number,
+    accuracyPercent: number,
+    drillTitle: string
+  ) => Promise<void>;
+  onWarmUpCompleted: () => void;
+  onSocialShare: () => void;
+  onBlitzFinished?: (score: number, accuracyPercent: number) => void;
   onCycleGoal: () => void;
   onRecordActivity: (addedSeconds: number, bonusXp: number, completedDrill?: boolean) => void;
   onRecordDrillAnswer: (itemId: string, category: string, isCorrect: boolean, responseMs: number) => Promise<void>;
@@ -110,10 +155,21 @@ export function LearnPage({
   settings,
   scores,
   sessions,
+  allSessions,
+  activeProfile,
+  profiles,
+  blitzBestByProfileId,
+  launchBlitzToken,
   drillStats,
   checkpoints,
   challenges,
   achievements,
+  onOpenProfileSwitcher,
+  onUpdateSettings,
+  onLogInstrumentDrill,
+  onWarmUpCompleted,
+  onSocialShare,
+  onBlitzFinished,
   onCycleGoal,
   onRecordActivity,
   onRecordDrillAnswer,
@@ -126,17 +182,47 @@ export function LearnPage({
   const [view, setView] = useState<PillarView>('HUB');
   const [trebleLevel, setTrebleLevel] = useState<TrebleLevel>('MIDDLE_C_TO_G');
   const [instrumentMode, setInstrumentMode] = useState<DrillInstrumentMode>('PIANO');
+  const [skillInstrument, setSkillInstrument] = useState<InstrumentType>(settings.defaultInstrument);
+  const [showHubSkills, setShowHubSkills] = useState(true);
+  const [learnTab, setLearnTab] = useState<'UNIVERSAL' | 'INSTRUMENT'>('UNIVERSAL');
   const [achFilter, setAchFilter] = useState<'ALL' | 'MILESTONE' | 'SKILL'>('ALL');
+  const [achTab, setAchTab] = useState<'BADGES' | 'H2H'>('BADGES');
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
   const [showDroneModal, setShowDroneModal] = useState(false);
   const [active, setActive] = useState<ActiveSession | null>(null);
   const [warmupSecs, setWarmupSecs] = useState(60);
   const [warmupDroneOn, setWarmupDroneOn] = useState(false);
   const [isMicOn, setIsMicOn] = useState(false);
   const [lastLiveNote, setLastLiveNote] = useState<number | null>(null);
+  const [lastDrumLane, setLastDrumLane] = useState<DrumLane | null>(null);
 
   const qShownRef = useRef(0);
+  const liveDetectedNoteRef = useRef<DetectedNote | null>(null);
   const warmupDroneRef = useRef<WebRootDrone | null>(null);
   const micRef = useRef<WebAudioInputManager | null>(null);
+
+  useEffect(() => {
+    setSkillInstrument(settings.defaultInstrument);
+  }, [settings.defaultInstrument]);
+
+  const resolvedTheme: ResolvedTheme =
+    settings.themeMode === 'system'
+      ? (typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
+      : settings.themeMode;
+
+  const skillOpts = useMemo(
+    () => ({
+      bassStringCount: settings.bassStringCount,
+      ukuleleTuningMode: settings.ukuleleTuningMode,
+      harmonicaKey: settings.harmonicaKey,
+    }),
+    [settings.bassStringCount, settings.ukuleleTuningMode, settings.harmonicaKey]
+  );
+
+  const extraSkillCatalog = useMemo(
+    () => getAllInstrumentSkillCatalog(skillOpts),
+    [skillOpts]
+  );
 
   const tier = XpTierEngine.resolveTier(settings.totalXp);
   const tierProg = XpTierEngine.progressToNextTier(settings.totalXp);
@@ -208,40 +294,123 @@ export function LearnPage({
     return () => window.clearTimeout(id);
   }, [active?.kind, active?.blitzSecs, Boolean(active?.summary)]);
 
+  useEffect(() => {
+    if (!launchBlitzToken) return;
+    startSession({
+      kind: 'BLITZ',
+      moduleId: 'RECOMMENDED_MIX',
+      title: '60-Second Blitz',
+      instrumentMode,
+      questions: generateChallengeQueue(60),
+      index: 0,
+      correct: 0,
+      answered: 0,
+      streak: 0,
+      bestStreak: 0,
+      xp: 0,
+      lives: 3,
+      blitzSecs: 60,
+      allViaAudio: false,
+      selected: null,
+      selectedMidi: null,
+      isCorrect: null,
+      showExplainer: false,
+      startedAtMs: Date.now(),
+    });
+  }, [launchBlitzToken]);
+
   function stopMic() {
     micRef.current?.stop();
+    liveDetectedNoteRef.current = null;
     setIsMicOn(false);
     setLastLiveNote(null);
+    setLastDrumLane(null);
   }
 
-  async function toggleMicForDrill() {
+  async function toggleMicForDrill(targetInstrument?: InstrumentType) {
     if (isMicOn) {
       stopMic();
       return;
     }
+    const inst = targetInstrument ?? active?.skillInstrument ?? skillInstrument;
     if (!micRef.current) {
       micRef.current = new WebAudioInputManager({
         onDetectedNote: (note) => {
+          liveDetectedNoteRef.current = note;
           setLastLiveNote(note.midiNote);
-          if (note.confidence >= 0.8) {
-            setActive((prev) => {
-              if (!prev || prev.moduleId !== 'NOTE_TO_INSTRUMENT' || prev.selected !== null || prev.summary) return prev;
-              const q = prev.questions[prev.index];
-              if (!q || q.targetMidi === undefined) return prev;
+          if (note.drumLane) setLastDrumLane(note.drumLane);
+          setActive((prev) => {
+            if (!prev || prev.selected !== null || prev.summary) return prev;
+            const q = prev.questions[prev.index];
+            if (!q) return prev;
+
+            if (prev.moduleId === 'NOTE_TO_INSTRUMENT' && note.confidence >= 0.8 && q.targetMidi !== undefined) {
               const isOk = prev.instrumentMode === 'GUITAR'
                 ? note.midiNote % 12 === q.targetMidi % 12
                 : note.midiNote === q.targetMidi;
               void recordAndAdvance(prev, q, isOk, `MIDI ${note.midiNote}`, note.midiNote, true);
               return prev;
-            });
-          }
+            }
+
+            const meta = q.instrumentSkill;
+            if (!meta || meta.interaction === 'VOCAL_HOLD' || meta.interaction === 'TIMING_PULSE') return prev;
+            if (meta.interaction === 'DRUM_PAD_OR_MIC' && note.drumLane && meta.targetDrumLane) {
+              const ok = note.drumLane === meta.targetDrumLane;
+              void recordAndAdvance(prev, q, ok, note.drumLane, null, true);
+              return prev;
+            }
+            if (note.confidence >= 0.82 && meta.targetMidis.length > 0) {
+              const matched = meta.acceptPitchClassOnly
+                ? meta.targetMidis.some((m) => m % 12 === note.midiNote % 12)
+                : meta.targetMidis.some((m) => m === note.midiNote);
+              if (matched) {
+                void recordAndAdvance(prev, q, true, q.correctAnswer, note.midiNote, true);
+              }
+            }
+            return prev;
+          });
         },
         onRmsLevel: () => {},
         onAudioSuspendedChange: () => {},
       });
     }
-    const ok = await micRef.current.start('PITCH');
+    const mode = inst === 'DRUMS' ? 'DRUMS' : 'PITCH';
+    if (mode === 'PITCH') {
+      const range = getPitchFrequencyRange(inst, settings.ukuleleTuningMode, settings.bassStringCount);
+      micRef.current.setPitchRange(range.minFreqHz, range.maxFreqHz, range.windowSize);
+    }
+    micRef.current.setMicGateSettings(settings.micNoiseGate, settings.pickAttackDelayMs);
+    const ok = await micRef.current.start(mode);
     setIsMicOn(ok);
+  }
+
+  function startInstrumentSkillDrill(drillId: string, inst: InstrumentType) {
+    const def = getInstrumentSkillDrills(inst).find((d) => d.id === drillId);
+    const questions = generateInstrumentSkillRound(drillId, { ...skillOpts, count: 6 });
+    if (questions.length === 0) return;
+    startSession({
+      kind: 'GUIDED',
+      moduleId: 'INSTRUMENT_SKILL',
+      skillInstrument: inst,
+      drillId,
+      title: `${INSTRUMENT_LABELS[inst]} • ${def?.title ?? 'Skill Drill'}`,
+      instrumentMode: inst === 'GUITAR' || inst === 'BASS' || inst === 'UKULELE' || inst === 'MANDOLIN' ? 'GUITAR' : 'PIANO',
+      questions,
+      index: 0,
+      correct: 0,
+      answered: 0,
+      streak: 0,
+      bestStreak: 0,
+      xp: 0,
+      lives: 3,
+      blitzSecs: 60,
+      allViaAudio: true,
+      selected: null,
+      selectedMidi: null,
+      isCorrect: null,
+      showExplainer: false,
+      startedAtMs: Date.now(),
+    });
   }
 
   function startSession(session: ActiveSession) {
@@ -250,7 +419,7 @@ export function LearnPage({
     setActive(session);
     setView('SESSION');
     const first = session.questions[0];
-    if (first && first.moduleId === 'EAR_TRAINING') {
+    if (first && (first.moduleId === 'EAR_TRAINING' || first.instrumentSkill)) {
       playAudioDemo(first.audioDemo);
     }
   }
@@ -261,9 +430,10 @@ export function LearnPage({
     startSession({
       kind: 'WARMUP',
       moduleId: 'RECOMMENDED_MIX',
-      title: 'Warm-Up: Weak Spots',
+      skillInstrument: settings.defaultInstrument,
+      title: `Warm-Up: ${INSTRUMENT_LABELS[settings.defaultInstrument]} & Weak Spots`,
       instrumentMode,
-      questions: generateSpacedRepetitionRound(drillStats, 10),
+      questions: generateInstrumentWarmUpRound(settings.defaultInstrument, drillStats, { ...skillOpts, count: 8 }),
       index: 0, correct: 0, answered: 0, streak: 0, bestStreak: 0, xp: 0, lives: 3, blitzSecs: 60, allViaAudio: false,
       selected: null, selectedMidi: null, isCorrect: null, showExplainer: false, startedAtMs: Date.now(),
     });
@@ -348,6 +518,8 @@ export function LearnPage({
       bonusXp = ses.correct * 3;
       isNewRecord = await onRecordChallenge('BLITZ_60S', ses.correct, bonusXp);
       onRecordActivity(60, bonusXp, true);
+      const blitzAcc = Math.round((ses.correct / Math.max(1, Math.max(ses.answered, ses.correct))) * 100);
+      onBlitzFinished?.(ses.correct, blitzAcc);
     } else if (ses.kind === 'SURVIVAL') {
       bonusXp = ses.correct * 4;
       isNewRecord = await onRecordChallenge('SURVIVAL', ses.correct, bonusXp);
@@ -355,8 +527,24 @@ export function LearnPage({
     } else {
       bonusXp = 15;
       onRecordActivity(elapsedSec, ses.xp + bonusXp, true);
+      if (ses.kind === 'WARMUP') {
+        onWarmUpCompleted();
+      }
       if (ses.moduleId === 'NOTE_TO_INSTRUMENT' && ses.allViaAudio) {
         await onUnlockSkill(ACHIEVEMENT_IDS.NO_LOOK_LEARNER, 1);
+      }
+      if (ses.moduleId === 'RECOMMENDED_MIX' && ses.correct > 0) {
+        await onUnlockSkill(ACHIEVEMENT_IDS.NO_WEAK_SPOTS, ses.correct);
+      }
+      if (ses.moduleId === 'INSTRUMENT_SKILL' && ses.skillInstrument) {
+        const accPct = Math.round((ses.correct / Math.max(1, ses.questions.length)) * 100);
+        await onLogInstrumentDrill(
+          ses.skillInstrument,
+          ses.drillId ?? 'unknown',
+          elapsedSec,
+          accPct,
+          ses.title
+        );
       }
     }
 
@@ -379,10 +567,11 @@ export function LearnPage({
   if (view === 'HUB') {
     return (
       <div className="page-scroll">
-        <div className="page-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="page-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h1 className="page-title">Learn</h1>
             <span className="badge" style={{ background: 'var(--secondary-container)', color: 'var(--text)' }}>{tier.label}</span>
+            <ProfileBadgePill profile={activeProfile} onClick={onOpenProfileSwitcher} />
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <button className="icon-btn" aria-label="Quick Metronome & Root Drone" onClick={() => setShowDroneModal(true)}>
@@ -436,7 +625,9 @@ export function LearnPage({
           </div>
           <div style={{ flex: 1 }}>
             <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--on-primary-container)' }}>Daily 5-Minute Warm-Up</div>
-            <div style={{ fontSize: 12, color: 'var(--on-primary-container)', opacity: 0.85 }}>1m Drone/Tuner • 2m Weak Spots • 2m Boss Bar</div>
+            <div style={{ fontSize: 12, color: 'var(--on-primary-container)', opacity: 0.85 }}>
+              1m Drone • 2m {INSTRUMENT_LABELS[settings.defaultInstrument]} &amp; Weak Spots • 2m Boss Bar
+            </div>
           </div>
           <span className="btn btn-primary">Start</span>
         </button>
@@ -470,11 +661,71 @@ export function LearnPage({
           <button className="card" style={{ textAlign: 'left', cursor: 'pointer', minHeight: 132, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }} onClick={() => setView('ACHIEVEMENTS')}>
             <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
               <Award size={22} color="var(--success)" />
-              <span className="tabular-nums" style={{ fontSize: 12, fontWeight: 600, color: 'var(--success)' }}>{unlockedCount}/{achievements.length || 21}</span>
+              <span className="tabular-nums" style={{ fontSize: 12, fontWeight: 600, color: 'var(--success)' }}>{unlockedCount}/{achievements.length || 40}</span>
             </div>
             <div><h3>Achievements</h3><p style={{ fontSize: 12, color: 'var(--text-muted)' }}>Milestones & skill badges</p></div>
           </button>
         </div>
+
+        {/* Adaptive Instrument Skills Section */}
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h3 style={{ fontSize: 15, color: 'var(--primary)' }}>Instrument Skills</h3>
+              <span className="badge">{INSTRUMENT_LABELS[skillInstrument]}</span>
+            </div>
+            <button
+              className="chip"
+              aria-label="Toggle Instrument Skills"
+              onClick={() => setShowHubSkills((v) => !v)}
+            >
+              {showHubSkills ? 'Hide' : 'Show'} {showHubSkills ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          </div>
+          {showHubSkills && (
+            <>
+              <div className="chip-row">
+                {INSTRUMENT_SKILL_ORDER.map((inst) => (
+                  <button
+                    key={inst}
+                    className={`chip ${skillInstrument === inst ? 'active' : ''}`}
+                    onClick={() => setSkillInstrument(inst)}
+                  >
+                    {INSTRUMENT_LABELS[inst]}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {getInstrumentSkillDrills(skillInstrument).map((drill) => (
+                  <button
+                    key={drill.id}
+                    className="card"
+                    style={{
+                      padding: '10px 12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      background: 'var(--surface-high)',
+                    }}
+                    onClick={() => startInstrumentSkillDrill(drill.id, skillInstrument)}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>{drill.title}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{drill.subtitle}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <span className="badge">{drill.badge}</span>
+                      <Play size={16} color="var(--primary)" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
 
         {/* Tier progress */}
         <div className="card" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -506,19 +757,73 @@ export function LearnPage({
     return (
       <div className="page-scroll">
         {backHeader('Learn', 'Untimed drills with instant explainers')}
+        <div className="chip-row">
+          <button
+            className={`chip ${learnTab === 'UNIVERSAL' ? 'active' : ''}`}
+            onClick={() => setLearnTab('UNIVERSAL')}
+          >
+            Universal Theory
+          </button>
+          <button
+            className={`chip ${learnTab === 'INSTRUMENT' ? 'active' : ''}`}
+            onClick={() => setLearnTab('INSTRUMENT')}
+          >
+            Instrument Drills
+          </button>
+        </div>
+
         <button className="card" style={{ textAlign: 'left', cursor: 'pointer', background: 'var(--primary-container)' }} onClick={() => startSession({
           kind: 'GUIDED', moduleId: 'RECOMMENDED_MIX', title: 'Weak-Spots Micro-Drill', instrumentMode,
-          questions: generateSpacedRepetitionRound(drillStats, 10),
+          questions: generateSpacedRepetitionRound(drillStats, 10, Date.now(), extraSkillCatalog),
           index: 0, correct: 0, answered: 0, streak: 0, bestStreak: 0, xp: 0, lives: 3, blitzSecs: 60, allViaAudio: false,
           selected: null, selectedMidi: null, isCorrect: null, showExplainer: false, startedAtMs: Date.now(),
         })}>
           <div style={{ fontWeight: 700, color: 'var(--on-primary-container)' }}>Spaced-Repetition Weak-Spots Drill</div>
           <div style={{ fontSize: 12, color: 'var(--on-primary-container)', opacity: 0.85 }}>
-            {weakCount > 0 ? `Targets ${weakCount} weak items; mastered (5+ streak) fade down.` : 'Balanced 10-question sight-reading & ear drill.'}
+            {weakCount > 0 ? `Targets ${weakCount} weak items across theory & instrument drills.` : 'Balanced 10-question sight-reading & ear drill.'}
           </div>
         </button>
 
-        {list.map((m) => (
+        {learnTab === 'INSTRUMENT' ? (
+          <>
+            <div className="chip-row">
+              {INSTRUMENT_SKILL_ORDER.map((inst) => (
+                <button
+                  key={inst}
+                  className={`chip ${skillInstrument === inst ? 'active' : ''}`}
+                  onClick={() => setSkillInstrument(inst)}
+                >
+                  {INSTRUMENT_LABELS[inst]}
+                </button>
+              ))}
+            </div>
+            {getInstrumentSkillDrills(skillInstrument).map((drill) => (
+              <button
+                key={drill.id}
+                className="card"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+                onClick={() => startInstrumentSkillDrill(drill.id, skillInstrument)}
+              >
+                <div>
+                  <div style={{ fontWeight: 600 }}>{drill.title}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{drill.subtitle}</div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <span className="badge">{drill.badge}</span>
+                  <Play size={18} color="var(--primary)" />
+                </div>
+              </button>
+            ))}
+          </>
+        ) : (
+          list.map((m) => (
           <div key={m.id} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => startSession({
               kind: 'GUIDED', moduleId: m.id, title: m.title, instrumentMode,
@@ -548,7 +853,8 @@ export function LearnPage({
               </div>
             )}
           </div>
-        ))}
+        ))
+        )}
       </div>
     );
   }
@@ -631,22 +937,69 @@ export function LearnPage({
     const filtered = achievements.filter((a) => achFilter === 'ALL' || a.category === achFilter);
     return (
       <div className="page-scroll">
-        {backHeader('Achievements', `${unlockedCount} of ${achievements.length} unlocked`)}
+        {backHeader(
+          achTab === 'BADGES' ? 'Achievements' : 'Head-to-Head',
+          achTab === 'BADGES' ? `${unlockedCount} of ${achievements.length} unlocked` : `Compare ${profiles.length} local ${profiles.length === 1 ? 'profile' : 'profiles'}`
+        )}
         <div className="chip-row">
-          {(['ALL', 'MILESTONE', 'SKILL'] as const).map((f) => (
-            <button key={f} className={`chip ${achFilter === f ? 'active' : ''}`} onClick={() => setAchFilter(f)}>
-              {f === 'ALL' ? 'All' : f === 'MILESTONE' ? 'Milestones' : 'Skill'}
-            </button>
-          ))}
+          <button
+            className={`chip ${achTab === 'BADGES' ? 'active' : ''}`}
+            onClick={() => setAchTab('BADGES')}
+          >
+            <Award size={13} /> Badges
+          </button>
+          <button
+            className={`chip ${achTab === 'H2H' ? 'active' : ''}`}
+            onClick={() => setAchTab('H2H')}
+          >
+            <Swords size={13} /> Head-to-Head
+          </button>
         </div>
-        {filtered.map((a) => {
+        {achTab === 'H2H' ? (
+          <HeadToHeadPanel
+            profiles={profiles}
+            allSessions={allSessions}
+            blitzBestByProfileId={blitzBestByProfileId}
+            onOpenProfileSwitcher={onOpenProfileSwitcher}
+          />
+        ) : (
+          <>
+            <div className="chip-row">
+              {(['ALL', 'MILESTONE', 'SKILL'] as const).map((f) => (
+                <button key={f} className={`chip ${achFilter === f ? 'active' : ''}`} onClick={() => setAchFilter(f)}>
+                  {f === 'ALL' ? 'All' : f === 'MILESTONE' ? 'Milestones' : 'Skill'}
+                </button>
+              ))}
+            </div>
+            {filtered.map((a) => {
           const unlocked = a.unlockedAtEpochMs !== null || a.currentValue >= a.targetValue;
           const pct = Math.min(100, Math.round((a.currentValue / Math.max(1, a.targetValue)) * 100));
+          const tierColors: Record<'BRONZE' | 'SILVER' | 'GOLD', { bg: string; fg: string }> = {
+            BRONZE: { bg: 'rgba(205, 127, 50, 0.2)', fg: '#cd7f32' },
+            SILVER: { bg: 'rgba(148, 163, 184, 0.24)', fg: '#cbd5e1' },
+            GOLD: { bg: 'rgba(245, 166, 35, 0.22)', fg: '#f5a623' },
+          };
+          const tierStyle = a.tier ? tierColors[a.tier] : null;
           return (
             <div key={a.id} className="card" style={{ borderColor: unlocked ? 'var(--success)' : 'var(--outline-variant)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 14 }}>{a.title}</strong>
-                <span className="tabular-nums" style={{ fontSize: 12, color: unlocked ? 'var(--success)' : 'var(--text-muted)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <strong style={{ fontSize: 14 }}>{a.title}</strong>
+                  {tierStyle && (
+                    <span
+                      className="badge"
+                      style={{
+                        background: tierStyle.bg,
+                        color: tierStyle.fg,
+                        fontSize: 10,
+                        padding: '2px 7px',
+                      }}
+                    >
+                      {a.tier!.charAt(0) + a.tier!.slice(1).toLowerCase()}
+                    </span>
+                  )}
+                </div>
+                <span className="tabular-nums" style={{ fontSize: 12, color: unlocked ? 'var(--success)' : 'var(--text-muted)', flexShrink: 0 }}>
                   {a.unlockedAtEpochMs ? formatDateDdMmYyyy(a.unlockedAtEpochMs) : `${a.currentValue}/${a.targetValue}`}
                 </span>
               </div>
@@ -657,6 +1010,8 @@ export function LearnPage({
             </div>
           );
         })}
+          </>
+        )}
       </div>
     );
   }
@@ -704,6 +1059,68 @@ export function LearnPage({
           </div>
           <div style={{ fontSize: 13 }}>{active.correct} correct • +{active.xp + active.summary.bonusXp} XP • Best streak x{active.bestStreak}</div>
         </div>
+        {active.kind === 'BLITZ' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%', maxWidth: 360 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                className="btn btn-tonal"
+                onClick={() => {
+                  const dateStr = formatDateDdMmYyyy(active.summary!.completedAtMs);
+                  void shareChallengeLink({
+                    mode: 'BLITZ',
+                    songTitle: '60-Second Blitz',
+                    instrument: 'All-Round',
+                    barStart: 1,
+                    barEnd: 1,
+                    speed: 1.0,
+                    accuracy: acc,
+                    maxCombo: active.bestStreak,
+                    challengerName: activeProfile.name,
+                    date: dateStr,
+                    blitzScore: active.correct,
+                  }).then((res) => {
+                    if (res === 'copied') { onSocialShare(); setShareStatus('Challenge link copied!'); }
+                    else if (res === 'shared') { onSocialShare(); setShareStatus('Challenge shared!'); }
+                    window.setTimeout(() => setShareStatus(null), 2600);
+                  });
+                }}
+              >
+                <Link2 size={15} /> Challenge a Friend
+              </button>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  const dateStr = formatDateDdMmYyyy(active.summary!.completedAtMs);
+                  void shareOrDownloadPngCard(
+                    {
+                      title: '60-Second Blitz',
+                      instrumentLabel: 'Sight & Theory',
+                      accuracyPercent: acc,
+                      maxCombo: active.bestStreak,
+                      speed: 1.0,
+                      date: dateStr,
+                      challengerName: activeProfile.name,
+                      mode: 'BLITZ',
+                      blitzScore: active.correct,
+                    },
+                    settings.accentPreset
+                  ).then((res) => {
+                    if (res === 'downloaded') { onSocialShare(); setShareStatus('Score card PNG downloaded!'); }
+                    else if (res === 'shared') { onSocialShare(); setShareStatus('Score card shared!'); }
+                    window.setTimeout(() => setShareStatus(null), 2600);
+                  });
+                }}
+              >
+                <Image size={15} /> Share Score Card
+              </button>
+            </div>
+            {shareStatus && (
+              <span className="badge" style={{ alignSelf: 'center', background: 'var(--primary-container)', color: 'var(--on-primary-container)' }}>
+                {shareStatus}
+              </span>
+            )}
+          </div>
+        )}
         {active.kind === 'WARMUP' && (
           <button className="btn btn-primary" style={{ width: '100%', maxWidth: 360 }} onClick={() => onLaunchBossBar(bossScore, bossBar?.barNumber ?? 1, 0.75)}>
             Step 3: 2m Boss Bar Loop →
@@ -742,10 +1159,40 @@ export function LearnPage({
           <span style={{ fontWeight: 600, fontSize: 14 }}>{q.prompt}</span>
           <button className="icon-btn" aria-label="Hear it" onClick={() => playAudioDemo(q.audioDemo)}><Volume2 size={18} color="var(--primary)" /></button>
         </div>
-        <LearnVisualStage visual={q.visual} onHearIt={() => playAudioDemo(q.audioDemo)} />
+        {q.instrumentSkill ? (
+          <InstrumentSkillStage
+            meta={q.instrumentSkill}
+            questionKey={`${active.index}_${q.itemId}`}
+            settings={settings}
+            resolvedTheme={resolvedTheme}
+            isMicOn={isMicOn}
+            liveDetectedNoteRef={liveDetectedNoteRef}
+            lastLiveNote={lastLiveNote}
+            lastDrumLane={lastDrumLane}
+            disabled={active.selected !== null}
+            onToggleMic={() => void toggleMicForDrill(q.instrumentSkill!.instrument)}
+            onHearIt={() => playAudioDemo(q.audioDemo)}
+            onToggleViolinTapes={() => onUpdateSettings({ showViolinFingerTapes: !settings.showViolinFingerTapes })}
+            onDrumPadHit={(lane) => {
+              setLastDrumLane(lane);
+              if (q.instrumentSkill?.targetDrumLane) {
+                void recordAndAdvance(active, q, lane === q.instrumentSkill.targetDrumLane, lane, null, false);
+              }
+            }}
+            onTimingResult={(verdict, absOffsetMs) => {
+              const isOk = verdict !== 'MISS';
+              void recordAndAdvance(active, q, isOk, `${verdict} (${absOffsetMs}ms)`, null, false);
+            }}
+            onVocalHoldComplete={() => {
+              void recordAndAdvance(active, q, true, 'Hold Complete', q.targetMidi ?? null, isMicOn);
+            }}
+          />
+        ) : (
+          <LearnVisualStage visual={q.visual} onHearIt={() => playAudioDemo(q.audioDemo)} />
+        )}
       </div>
 
-      {active.moduleId === 'NOTE_TO_INSTRUMENT' && active.kind === 'GUIDED' ? (
+      {q.instrumentSkill && (q.instrumentSkill.interaction === 'TIMING_PULSE' || q.instrumentSkill.interaction === 'VOCAL_HOLD' || q.instrumentSkill.interaction === 'DRUM_PAD_OR_MIC') ? null : active.moduleId === 'NOTE_TO_INSTRUMENT' && active.kind === 'GUIDED' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="tabular-nums" style={{ fontSize: 12, color: 'var(--text-muted)' }}>

@@ -15,6 +15,7 @@ export interface AlphaTabTrackInfo {
   index: number;
   name: string;
   category: TrackCategory;
+  stringCount?: number;
   isPercussion: boolean;
   isMuted: boolean;
   isSolo: boolean;
@@ -207,6 +208,7 @@ export const AlphaTabStage = forwardRef<AlphaTabStageHandle, AlphaTabStageProps>
           index: t.index,
           name: t.name || `Track ${t.index + 1}`,
           category: timelines[t.index]?.category ?? (t.isPercussion ? 'DRUMS' : 'GUITAR'),
+          stringCount: timelines[t.index]?.fretboard?.stringCount,
           isPercussion: t.isPercussion,
           isMuted: false,
           isSolo: false,

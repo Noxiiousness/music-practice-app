@@ -1,6 +1,6 @@
-# Music Practice
+# MADDS
 
-An offline-first multi-instrument music practice Progressive Web App (PWA) for **Guitar**, **Piano**, and **Drums**, built with React, TypeScript, Vite, and [alphaTab](https://alphatab.net/).
+**M**usic **A**nywhere — **D**aily **D**rills & **S**ongs. An offline-first multi-instrument music practice Progressive Web App (PWA) for **Guitar**, **Bass**, **Ukulele**, **Violin**, **Mandolin**, **Harmonica**, **Vocals**, **Piano**, and **Drums**, built with React, TypeScript, Vite, and [alphaTab](https://alphatab.net/). *Built for Maddisyn.*
 
 > **Live App:** [https://noxiiousness.github.io/music-practice-app/](https://noxiiousness.github.io/music-practice-app/)  
 > Open this link on your phone or tablet once, add it to your Home Screen, and use it 100% offline. No computer, Git, or app store needed.
@@ -61,14 +61,14 @@ If you just want to use the app on your phone or tablet, you do **not** need Git
 3. Tap the **Share** button (the square with an upward arrow).
 4. Scroll down and tap **Add to Home Screen**.
 5. Tap **Add** in the top-right corner.
-6. Open **Music Practice** from the new icon on your Home Screen—it launches full-screen like a normal app.
+6. Open **MADDS** from the new icon on your Home Screen—it launches full-screen like a normal app.
 
 ### Android (Chrome — Install App / Home Screen Shortcut)
 
 1. Open [https://noxiiousness.github.io/music-practice-app/](https://noxiiousness.github.io/music-practice-app/) in **Chrome** (Edge and Brave also work).
 2. Wait about **5 seconds** on the page while online so offline assets finish downloading.
 3. If an **Install app** banner pops up, tap **Install**. Otherwise, tap the **⋮** menu (top-right) → **Install app** (or **Add to Home screen**) → **Install**.
-4. Open **Music Practice** from your Home Screen shortcut or app drawer—it launches full-screen with no browser bars.
+4. Open **MADDS** from your Home Screen shortcut or app drawer—it launches full-screen with no browser bars.
 
 ### Running Offline
 

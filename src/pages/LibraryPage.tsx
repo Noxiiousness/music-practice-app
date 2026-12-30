@@ -1,15 +1,32 @@
-import * as alphaTab from '@coderline/alphatab';
-import { FileUp, HelpCircle, History, Music, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { FileUp, HelpCircle, History, Music, Plus, RefreshCw, Search, Share2, Star, Swords, Trash2, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { HeadToHeadPanel } from '../components/HeadToHeadPanel';
+import { ProfileBadgePill } from '../components/ProfileSwitcherModal';
 import { buildStarterEtudeScore } from '../data/starterScores';
+import {
+  formatChallengeBannerText,
+  shareOrDownloadScoreFile,
+  type ChallengePayload,
+} from '../social/challengeShare';
 import type { InstrumentType, StoredPracticeSession, StoredScore } from '../storage/db';
+import { isDirectoryPickerSupported, SUPPORTED_TAB_ACCEPT } from '../storage/folderImport';
+import type { UserProfile } from '../storage/profiles';
 import { formatDateDdMmYyyy, formatDurationSeconds } from '../utils/dateFormatter';
 
 interface LibraryPageProps {
   scores: StoredScore[];
   sessions: StoredPracticeSession[];
-  defaultInstrument: InstrumentType;
+  allSessions: StoredPracticeSession[];
+  activeProfile: UserProfile;
+  profiles: UserProfile[];
+  blitzBestByProfileId: Record<string, number>;
+  watchedFolderName: string | null;
+  pendingChallengeImport: ChallengePayload | null;
+  onDismissPendingChallengeImport: () => void;
+  onOpenProfileSwitcher: () => void;
   onImportScore: (score: StoredScore) => Promise<void>;
+  onBatchImportFiles: (files: FileList | File[]) => Promise<string>;
+  onScanFolder: () => Promise<string>;
   onToggleFavorite: (score: StoredScore) => Promise<void>;
   onDeleteScore: (id: string) => Promise<void>;
   onClearSessions: () => Promise<void>;
@@ -19,19 +36,20 @@ interface LibraryPageProps {
 
 type LibraryFilter = 'ALL' | 'FAVORITES' | InstrumentType;
 
-const SUPPORTED_EXT = /\.(gp|gp3|gp4|gp5|gpx|musicxml|mxl|xml|mid|midi)$/i;
-
-function inferInstrument(name: string, isPercussion: boolean): InstrumentType {
-  if (isPercussion || /drum|kit|perc/i.test(name)) return 'DRUMS';
-  if (/piano|key|synth|organ/i.test(name)) return 'PIANO';
-  return 'GUITAR';
-}
-
 export function LibraryPage({
   scores,
   sessions,
-  defaultInstrument,
+  allSessions,
+  activeProfile,
+  profiles,
+  blitzBestByProfileId,
+  watchedFolderName,
+  pendingChallengeImport,
+  onDismissPendingChallengeImport,
+  onOpenProfileSwitcher,
   onImportScore,
+  onBatchImportFiles,
+  onScanFolder,
   onToggleFavorite,
   onDeleteScore,
   onClearSessions,
@@ -39,17 +57,20 @@ export function LibraryPage({
   onOpenHelp,
 }: LibraryPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dirPickerSupported = isDirectoryPickerSupported();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('ALL');
   const [status, setStatus] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [historyTab, setHistoryTab] = useState<'MINE' | 'H2H'>('MINE');
 
   const filteredScores = useMemo(() => {
     const q = query.trim().toLowerCase();
     return scores.filter((s) => {
       if (filter === 'FAVORITES' && !s.isFavorite) return false;
-      if ((filter === 'GUITAR' || filter === 'PIANO' || filter === 'DRUMS') && !s.instruments.includes(filter)) {
+      if ((filter === 'GUITAR' || filter === 'BASS' || filter === 'UKULELE' || filter === 'VIOLIN' || filter === 'MANDOLIN' || filter === 'HARMONICA' || filter === 'VOCALS' || filter === 'PIANO' || filter === 'DRUMS') && !s.instruments.includes(filter)) {
         return false;
       }
       if (!q) return true;
@@ -60,44 +81,28 @@ export function LibraryPage({
   async function handleFileSelect(files: FileList | null) {
     if (!files || files.length === 0) return;
     setStatus(null);
-    for (const file of Array.from(files)) {
-      if (!SUPPORTED_EXT.test(file.name)) {
-        setStatus(`Unsupported file: ${file.name}`);
-        continue;
-      }
-      try {
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        const parsed = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes);
-        const instruments = Array.from(
-          new Set<InstrumentType>(
-            parsed.tracks.map((t) => inferInstrument(t.name, t.isPercussion))
-          )
-        );
-        const ext = file.name.split('.').pop()?.toUpperCase() || 'GP';
-        const score: StoredScore = {
-          id: `score-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          title: parsed.title || file.name.replace(SUPPORTED_EXT, ''),
-          artist: parsed.artist || 'Unknown Artist',
-          instrument: instruments[0] || defaultInstrument,
-          instruments: instruments.length > 0 ? instruments : [defaultInstrument],
-          trackCount: Math.max(1, parsed.tracks.length),
-          bpm: parsed.tempo || 100,
-          fileFormat: ext,
-          isFavorite: false,
-          importedAtEpochMs: Date.now(),
-          lastPracticedAtEpochMs: null,
-          fileBytes: buffer,
-          alphaTex: null,
-        };
-        await onImportScore(score);
-        setStatus(`Imported "${score.title}" (${score.trackCount} tracks)`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setStatus(`Could not parse ${file.name}: ${msg}`);
-      }
+    setIsScanning(true);
+    try {
+      const msg = await onBatchImportFiles(files);
+      setStatus(msg);
+    } finally {
+      setIsScanning(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  async function handleQuickScan() {
+    if (!dirPickerSupported) {
+      fileInputRef.current?.click();
+      return;
+    }
+    setIsScanning(true);
+    try {
+      const msg = await onScanFolder();
+      setStatus(msg);
+    } finally {
+      setIsScanning(false);
+    }
   }
 
   return (
@@ -114,8 +119,11 @@ export function LibraryPage({
         void handleFileSelect(e.dataTransfer.files);
       }}
     >
-      <div className="page-header">
-        <h1 className="page-title">Library</h1>
+      <div className="page-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h1 className="page-title">Library</h1>
+          <ProfileBadgePill profile={activeProfile} onClick={onOpenProfileSwitcher} />
+        </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <button
             className="icon-btn"
@@ -145,16 +153,65 @@ export function LibraryPage({
             <FileUp size={16} />
             Import
           </button>
+          <button
+            className="icon-btn"
+            aria-label={watchedFolderName ? `Scan ${watchedFolderName} for new tabs` : 'Scan folder for new tabs'}
+            title={watchedFolderName ? `Scan "${watchedFolderName}"` : 'Scan folder / batch import'}
+            disabled={isScanning}
+            onClick={() => void handleQuickScan()}
+          >
+            <RefreshCw size={18} />
+          </button>
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.mxl,.xml,.mid,.midi"
+            accept={SUPPORTED_TAB_ACCEPT}
             style={{ display: 'none' }}
             onChange={(e) => void handleFileSelect(e.target.files)}
           />
         </div>
       </div>
+
+      {pendingChallengeImport && (
+        <div
+          className="card"
+          style={{
+            borderColor: 'var(--primary)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
+            <Swords size={18} color="var(--primary)" />
+            <div style={{ fontSize: 12 }}>
+              <div style={{ fontWeight: 600 }}>{formatChallengeBannerText(pendingChallengeImport)}</div>
+              <div style={{ color: 'var(--text-muted)' }}>
+                Import the tab file (.gp / .musicxml / .mid) to accept this challenge.
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button
+              className="btn btn-primary"
+              style={{ padding: '6px 12px', fontSize: 12 }}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FileUp size={14} /> Import File
+            </button>
+            <button
+              className="icon-btn"
+              aria-label="Dismiss import prompt"
+              onClick={onDismissPendingChallengeImport}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {isDragging && (
         <div className="card" style={{ border: '2px dashed var(--primary)', textAlign: 'center', color: 'var(--primary)', fontWeight: 600 }}>
@@ -177,7 +234,7 @@ export function LibraryPage({
       </div>
 
       <div className="chip-row">
-        {(['ALL', 'FAVORITES', 'GUITAR', 'PIANO', 'DRUMS'] as LibraryFilter[]).map((item) => (
+        {(['ALL', 'FAVORITES', 'GUITAR', 'BASS', 'UKULELE', 'VIOLIN', 'MANDOLIN', 'HARMONICA', 'VOCALS', 'PIANO', 'DRUMS'] as LibraryFilter[]).map((item) => (
           <button
             key={item}
             className={`chip ${filter === item ? 'active' : ''}`}
@@ -234,6 +291,19 @@ export function LibraryPage({
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 2 }} onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="icon-btn"
+                  aria-label="Share song file"
+                  title="Share tab file (AirDrop / Messages / Download)"
+                  onClick={() => {
+                    void shareOrDownloadScoreFile(score).then((res) => {
+                      if (res === 'shared') setStatus(`Shared "${score.title}"`);
+                      else if (res === 'downloaded') setStatus(`Downloaded "${score.title}"`);
+                    });
+                  }}
+                >
+                  <Share2 size={17} color="var(--text-muted)" />
+                </button>
                 <button className="icon-btn" aria-label="Toggle favorite" onClick={() => void onToggleFavorite(score)}>
                   <Star
                     size={18}
@@ -254,9 +324,9 @@ export function LibraryPage({
         <div className="modal-backdrop" onClick={() => setShowHistory(false)}>
           <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="page-header">
-              <h3>Practice History</h3>
+              <h3>{historyTab === 'MINE' ? `${activeProfile.name}'s History` : 'Head-to-Head'}</h3>
               <div style={{ display: 'flex', gap: 6 }}>
-                {sessions.length > 0 && (
+                {historyTab === 'MINE' && sessions.length > 0 && (
                   <button className="btn btn-outline" onClick={() => void onClearSessions()}>
                     <Trash2 size={14} /> Clear
                   </button>
@@ -266,7 +336,31 @@ export function LibraryPage({
                 </button>
               </div>
             </div>
-            {sessions.length === 0 ? (
+            <div className="chip-row">
+              <button
+                className={`chip ${historyTab === 'MINE' ? 'active' : ''}`}
+                onClick={() => setHistoryTab('MINE')}
+              >
+                My History
+              </button>
+              <button
+                className={`chip ${historyTab === 'H2H' ? 'active' : ''}`}
+                onClick={() => setHistoryTab('H2H')}
+              >
+                <Swords size={13} /> Head-to-Head
+              </button>
+            </div>
+            {historyTab === 'H2H' ? (
+              <HeadToHeadPanel
+                profiles={profiles}
+                allSessions={allSessions}
+                blitzBestByProfileId={blitzBestByProfileId}
+                onOpenProfileSwitcher={() => {
+                  setShowHistory(false);
+                  onOpenProfileSwitcher();
+                }}
+              />
+            ) : sessions.length === 0 ? (
               <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>No logged practice sessions yet.</p>
             ) : (
               sessions.map((s) => (
@@ -278,10 +372,14 @@ export function LibraryPage({
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 14 }}>{s.songTitle}</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {s.instrument.charAt(0) + s.instrument.slice(1).toLowerCase()} • {s.targetBpm} BPM • {formatDateDdMmYyyy(s.practicedAtEpochMs)}
+                      {s.instrument.charAt(0) + s.instrument.slice(1).toLowerCase()} • {s.targetBpm} BPM
+                      {s.playbackSpeed ? ` (${s.playbackSpeed.toFixed(1)}x)` : ''} • {formatDateDdMmYyyy(s.practicedAtEpochMs)}
                     </div>
                   </div>
-                  <span className="badge">{formatDurationSeconds(s.durationSeconds)}</span>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {s.accuracyPercent > 0 && <span className="badge">{Math.round(s.accuracyPercent)}%</span>}
+                    <span className="badge">{formatDurationSeconds(s.durationSeconds)}</span>
+                  </div>
                 </div>
               ))
             )}
